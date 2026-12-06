@@ -1,0 +1,1213 @@
+---
+title: "European and American foulbrood in honey bee colonies"
+subtitle: "Preliminary results of the group project"
+author:
+  - name: "Hari Valentino"
+  - name: "Le Thu Thao"
+  - name: "Naima Kaloun"
+  - name: "Manshi Negi"
+date: today
+date-format: "D MMMM YYYY"
+format:
+  html:
+    toc: true
+    toc-depth: 3
+    toc-title: "Contents"
+    number-sections: false
+    embed-resources: true
+    code-fold: true
+    code-summary: "Show code"
+    fig-align: center
+    fig-width: 7
+    fig-height: 4
+    fig-dpi: 110
+    theme: default
+    smooth-scroll: true
+execute:
+  echo: true
+  warning: false
+  message: false
+---
+
+```{r}
+#| label: setup
+#| include: false
+
+# 1. Packages. Any package that is missing is installed once (internet needed).
+pkgs <- c("readxl", "dplyr", "tidyr", "ggplot2", "lme4", "lmerTest",
+          "DHARMa", "knitr")
+missing_pkgs <- pkgs[!vapply(pkgs, requireNamespace, logical(1), quietly = TRUE)]
+if (length(missing_pkgs) > 0) {
+  install.packages(missing_pkgs, repos = "https://cloud.r-project.org")
+}
+suppressPackageStartupMessages({
+  library(readxl)    # read the Excel file
+  library(dplyr)     # data manipulation
+  library(tidyr)     # reshape long <-> wide
+  library(ggplot2)   # figures
+  library(lme4)      # mixed models: glmer(), lmer()
+  library(lmerTest)  # p-values for lmer() (loaded after lme4)
+  library(DHARMa)    # residual checks by simulation
+  library(knitr)     # kable() tables
+})
+
+# 2. Global settings
+set.seed(2026)                                  # DHARMa uses simulations
+theme_set(theme_bw(base_size = 11))             # one theme for all figures
+options(knitr.kable.NA = "-")
+
+# 3. Small helper functions used for the tables and for the text
+fp <- function(p) {                             # p-value as text
+  ifelse(is.na(p), "-",
+         ifelse(p < 1e-15, "< 1e-15",           # R returns 0 below this value
+                ifelse(p < 0.001, formatC(p, format = "e", digits = 1),
+                       ifelse(p < 0.01, formatC(p, format = "f", digits = 4),
+                              formatC(p, format = "f", digits = 3)))))
+}
+ptxt <- function(p) ifelse(p < 0.001, "p < 0.001", paste0("p = ", fp(p)))
+and_list <- function(x) {                       # "A, B and C" for the text
+  x <- as.character(x)
+  if (length(x) <= 1) x else paste(paste(x[-length(x)], collapse = ", "), "and", x[length(x)])
+}
+fpf  <- function(p, alpha = 0.05) {             # p-value + * when p < alpha
+  ifelse(is.na(p), "-", paste0(fp(p), ifelse(p < alpha, "*", "")))
+}
+```
+
+## 1. Title
+
+**European and American foulbrood in honey bee colonies**
+
+*Preliminary results of the group project (first delivery).* This document contains our introduction, objectives and hypotheses, the methods, the results of the first part of the work (the four R scripts of the group, which analyse the European foulbrood data of the first article), a first discussion and the next steps. The second part of the work (the analysis model of the second article applied to the same data) is in progress and is described here as a plan. The names of all members are listed in the title block above and in the next section.
+
+## 2. Team members
+
+| Member | GitHub user | Part 1 (finished): own block of the EFB analysis | Part 2 (in progress): own block of the comparison of techniques |
+|------------------|------------------|------------------|------------------|
+| Hari Valentino | valentino-hari | **Part D** – do field symptoms match the ddPCR laboratory test? Reliability of the models | **Part B** – patties and field-versus-laboratory questions; introduction; methods table |
+| Le Thu Thao | lthaohp | **Part C** – did the protein patties help? | **Part A** – *Varroa*, EFB over time and between yards; main comparison table; assembly of the report |
+| Naima Kaloun | NaimaKaloun | **Part B** – does EFB get worse over time? | **Part C** – model of the AFB article (bacterial load and symptoms) applied to the EFB data; Bayesian software |
+| Manshi Negi | mansinegi21 | **Part A** – data cleaning and *Varroa* | **Part D** – model of the AFB article (adult bees and brood) applied to the EFB data; discussion |
+
+: Members of the group, their GitHub user names and their parts of the work.
+
+*EFB* = European foulbrood, *AFB* = American foulbrood. **Part 1** is the analysis of the EFB article, one block per member (four R scripts); it is finished and is reported in [Section 6](#sec-results). **Part 2** compares statistical techniques on the same EFB data and applies the analysis model of the AFB article to it; it is in progress and appears here as a plan ([Section 5.8](#sec-part2-plan) and [Section 8.2](#sec-next)). The complete list of tasks (from Manshi's roles file and from the Part 2 table) is in [Section 5.4](#sec-roles).
+
+## 3. Introduction
+
+### 3.1 Why brood diseases of honey bees matter
+
+Honey bees (*Apis mellifera*) are the most widely used managed pollinators, and beekeepers around the world report high seasonal colony losses caused by the combined effect of parasites and diseases, poor nutrition, management practices and pesticides (Stephan et al. 2020). Two bacterial diseases of the brood, both called foulbrood, are among the most important.
+
+**European foulbrood (EFB)** is caused by *Melissococcus plutonius*, a bacterium that does not form spores and multiplies in the gut of the larvae (Forsgren 2010). The bacterium is often detectable in healthy-looking colonies before any symptom is visible, so colonies without symptoms can act as reservoirs of infection (Budge et al. 2010; Gregoris et al. 2026). EFB occurs worldwide; for Alberta (Canada) the cost of outbreaks to the beekeeping industry has been estimated at CAD 22–35 million (Laate et al. 2020, as cited by Gregoris et al. 2026). Antibiotic treatment is possible, but it limits when honey can be harvested, can kill brood and favours the development of resistance (Gregoris et al. 2026), so other management options are needed.
+
+**American foulbrood (AFB)** is caused by *Paenibacillus larvae*, a spore-forming bacterium whose spores can stay viable for decades (Stephan et al. 2020). The clinical symptoms are very characteristic, but they appear late in the epidemic, and an estimated 25% of the spore-producing colonies remain undetected (Stephan et al. 2020). For this reason the relationship between the number of spores in adult bees and the severity of the symptoms is central for diagnosis.
+
+### 3.2 What is known: EFB, blueberry pollination and protein supplementation
+
+An increase of EFB after blueberry pollination has been reported in Michigan (Wardell 1982) and Oregon (Grant et al. 2021). However, studies without control yards cannot separate a blueberry effect from the seasonal risk. In Michigan, EFB symptoms increased with time and coincided with blueberry pollination, but did not differ between a blueberry yard and a holding yard (Fowler et al. 2023); in British Columbia, *M. plutonius* tended to increase faster near blueberry fields, although the difference was marginally non-significant (McAfee et al. 2024b). Blueberry pollen is poor in protein and in essential amino acids (Gregoris et al. 2026), so protein supplementation is a candidate intervention.
+
+Gregoris et al. (2026) tested it in a field study of more than 200 colonies of five beekeepers in the Fraser Valley (British Columbia), assessed at three time points, with half of the colonies of each yard receiving MegaBee protein patties. They reported that EFB prevalence increased after pollination in four of the six groups of colonies, that the field assessments were corroborated by droplet digital PCR (ddPCR) of *M. plutonius* in adult bees, and that the patties did not affect EFB prevalence or severity. They also stress that yard and beekeeper are confounded and that replication at yard level is limited (Gregoris et al. 2026).
+
+### 3.3 The AFB study and its analysis model {#sec-intro-afb}
+
+Stephan et al. (2020) monitored 40 honey bee colonies of one apiary in Maryland (USA), all experimentally inoculated with *P. larvae* spores, on six dates over a season. They recorded the spore load of adult bees (Spores), a standardised symptom score (Symptoms), the colony size (Bees) and the amount of brood (Brood), and asked how spores and symptoms are related in both directions, how disease and colony development influence each other, and whether larger colonies promote or limit the spread of the disease inside the colony (Stephan et al. 2020).
+
+What is most interesting for us is their analysis. The authors used Bayesian multilevel models fitted in Stan with the functions of McElreath (2020). For each of the four variables they compared eight models with three predictors and all combinations of their interactions (for example, Symptoms as a function of Spores, Brood and Time); the four best models, ranked by the Akaike weight of the widely applicable information criterion (WAIC), were averaged, and the results are posterior distributions summarised with 67, 89 and 97% credible intervals (Stephan et al. 2020). **We do not analyse the AFB data.** We take the analysis model of this article as the second "advanced analysis" and we will apply it to the EFB data.
+
+### 3.4 Why compare statistical techniques, and what we are going to do
+
+Both studies show a very common situation in applied biology: few independent units (six yards, only one of them without blueberries; one apiary with 40 colonies), repeated measures on the same colonies, many zeros (colonies without symptoms, ddPCR below the detection limit) and bounded or skewed variables. The authors answered with different tools: simple tests and mixed-effects models in the EFB article, and Bayesian multilevel models in the AFB article. Our teacher asked us to compare the analyses done in both articles with the basic analyses that one could do with the same data, parametric and non-parametric, to see how the results change with the technique. Our question is therefore a methodological one:
+
+> If the same EFB data are analysed with a basic parametric test, with a basic non-parametric test, with the advanced analysis of the EFB article and with the advanced analysis of the AFB article, do the estimates, the p-values and the biological conclusions change, and why?
+
+The project has two parts:
+
+- **Part 1 (finished, reported here).** We reproduce the analyses of the EFB article from its raw data, with one R script per member: data cleaning and *Varroa* (Manshi), EFB over time and between yards (Naima), protein patties (Thao) and field symptoms against ddPCR with a reliability check of the models (Hari). The article uses simple tests and mixed-effects models, so Part 1 already contains basic non-parametric tests (Mann–Whitney, McNemar–Bowker, Fisher's exact test), basic parametric tests (t-test, chi-square, ANOVA) and frequentist mixed models.
+- **Part 2 (in progress).** We repeat the questions of the EFB data with the four families of technique (basic parametric, basic non-parametric, advanced analysis of the EFB article, advanced analysis of the AFB article) and compare the results in one table. The fourth family means applying the Bayesian multilevel models of the AFB article to the EFB data.
+
+## 4. Objectives and hypotheses {#sec-objectives}
+
+**General objective.** To find out how much the conclusions about foulbrood in honey bee colonies depend on the statistical technique, by analysing the data of the EFB study (Gregoris et al. 2026) with basic parametric tests, basic non-parametric tests, the advanced analysis of the EFB article and the advanced analysis model of the AFB article (Stephan et al. 2020).
+
+**Specific objectives**
+
+1.  **O1 (Part 1, finished).** Rebuild the analyses of the EFB article from the raw data (cleaning, *Varroa*, EFB over time, protein patties, ddPCR) and check them against the published results.
+2.  **O2 (started in Part 1, completed in Part 2).** For each EFB question, compare a basic parametric, a basic non-parametric and the advanced technique of the EFB article: effect sizes, p-values and decisions. The first comparisons are already in Part 1 (the "extra" tests of the roles file); the systematic comparison is in progress.
+3.  **O3 (Part 2, in progress).** Apply the advanced analysis model of the AFB article (Bayesian multilevel models with model averaging) to the same EFB data and compare its conclusions with those of O2.
+4.  **O4 (started in Part 1).** Check the reliability of the conclusions: model assumptions, sparse data and zeros, multiple testing and design limits (yard confounded with beekeeper).
+
+**Biological hypotheses**
+
+| Code | Hypothesis | Part |
+|------------------------|------------------------|------------------------|
+| H1 | EFB prevalence increases from the start of pollination (TP1) to three weeks after its end (TP3), within each yard. | 1 |
+| H2 | Colonies that received protein patties have lower EFB prevalence (H2a) and lower severity (H2b) than control colonies; colonies that eat more patty are healthier (H2c). | 1 |
+| H3 | Colonies with symptoms are more often ddPCR-positive (H3a); among positive colonies, a higher severity goes with a higher bacterial load (H3b). | 1 |
+| H4 | Yards differ in *Varroa* infestation (TP1, TP2) and in EFB prevalence at TP3. | 1 |
+| H5 | When the model of the AFB article is applied to the EFB data, bacterial load and symptoms are associated in both directions (more bacteria go with more symptoms, and more symptoms with more bacteria). | 2 |
+| H6 | When the same model is applied to the population data (adult bees and brood at TP1 and TP2), colony size and amount of brood are related to EFB (the AFB question "do larger colonies promote or limit the disease?"). | 2 |
+
+: Biological hypotheses and the part of the project that tests them.
+
+**Hypothesis about the techniques (H7, Part 2).** When effects are large and the data are well behaved, the four families of techniques lead to the same decision. They differ when the data are sparse (zeros, small cells), skewed, or have repeated measures that a basic test ignores. Part 1 gives the first indications; the test of H7 is the aim of Part 2.
+
+## 5. Methods
+
+### 5.1 Origin and structure of the data
+
+**EFB data (the data of this project).** The data are the Supplemental Information 1 (an Excel workbook) of Gregoris et al. (2026), stored in our project as `data/raw/Supplementary_Data_1.xlsx`. In the spring of 2018, 219 colonies belonging to five beekeepers were followed in the Fraser Valley (British Columbia). The colonies form six groups ("yards"): the beekeeper AB-1 had one non-blueberry yard (nonBB AB-1, 48 colonies) and one blueberry yard (BB AB-1, 50 colonies), and the other four beekeepers had one blueberry yard each (AB-2, 30 colonies; BC-1, 30; BC-2, 31; BC-3, 30). Colonies were assessed at the start of blueberry pollination (TP1), at its end (TP2) and three weeks after it (TP3); shortly after TP2 the colonies were moved to post-pollination yards, where TP3 was assessed (Gregoris et al. 2026). About half of the colonies of each yard received MegaBee protein patties (`PP` = Y) and the rest were controls (`PP` = N). The same colony is therefore measured up to three times, and colonies are nested in yards (repeated measures; yard and beekeeper are confounded, and there is only one non-blueberry yard).
+
+| Sheet | Format | Rows | Content | Used |
+|---------------|---------------|---------------|---------------|---------------|
+| `EFB data TP1-TP3` | long: one row per colony and time point | 681 (657 after cleaning) | EFB symptoms (0/1), EFB score (0–3, TP3 only), patty treatment, patty consumption, ddPCR copy numbers and ratio | Part 1 |
+| `EFB for MB test TP1-TP3` | wide: one row per colony | 219 | EFB at TP1, TP2, TP3 side by side | only to check our reshaping |
+| `Population data TP1-TP2` | long | 430 | adult bees and brood area | Part 2 |
+| `PP data TP3` | one row per colony with patties | 92 | total patty consumed, EFB presence and intensity at TP3 | Part 1 |
+| `Varroa data` | long | 345 | bees sampled, mites counted, mites per 100 bees (TP1, TP2) | Part 1 |
+
+: Structure of the EFB data file.
+
+The columns used in this document are described in @tbl-columns (this is the "note on what each column means" of the roles file).
+
+| Column | Sheet(s) | Meaning |
+|------------------------|------------------------|------------------------|
+| `Site.ID` | all | Yard (group of colonies): nonBB AB-1, BB AB-1, BC-1, BC-2, BC-3, AB-2 |
+| `Site` | EFB, Varroa, Population | Town of the yard (Abbotsford, Aggassiz, Delta, Mission; "Aggassiz" is the spelling of the file); four levels |
+| `Forage` | EFB, Varroa, Population | BB = blueberry yard, nonBB = non-blueberry yard |
+| `Colony` | all | Colony identifier |
+| `PP` | EFB, Population | Protein patty treatment: Y = MegaBee patties, N = control |
+| `Time.point` | all | Visit: TP1 = start of pollination, TP2 = end of pollination, TP3 = three weeks after pollination |
+| `EFB.incidence` | EFB | EFB symptoms seen in the field: 0 = no, 1 = yes (in `PP data TP3` written Y/N) |
+| `EFB.score` | EFB | Severity: average frame score from 0 (no symptoms) to 3 (more than 100 symptomatic cells); measured at TP3 only (in `PP data TP3` the same value is called `EFB.intensity`) |
+| `Consumption.PA1` | EFB | Percentage of patty consumed after the first patty application (our reading of the name "PA1") |
+| `Consumption.Total` | EFB | Total percentage of patty consumed (colonies with patties) |
+| `Total.PP.consumed` | PP data TP3 | Total percentage of patty consumed (same quantity as `Consumption.Total`) |
+| `EFB.copy.no.ddPCR`, `Actin.copy.no.ddPCR` | EFB | ddPCR copy numbers of *M. plutonius* and of the bee actin gene in adult bees |
+| `EFB.ratio.ddPCR` | EFB | Ratio of the two copy numbers (relative amount of *M. plutonius*); zero = not detected |
+| `EFB.TP1`, `EFB.TP2`, `EFB.TP3`, `EFB.score.TP3` | EFB for MB test | EFB result and TP3 score of each colony in wide format |
+| `EFB.frames.TP3` | EFB for MB test | Percentage of frames with symptoms at TP3 (our reading of the values; not used) |
+| `EFB`, `Consumption`, `Adult`, `Brood` | Population | EFB result (0/1), patty consumption, adult bees (frames of bees) and brood area (frames) at TP1 and TP2 |
+| `Total.bees`, `Varroa.count`, `Mite.percent` | Varroa | Bees in the sample, mites counted, mites per 100 bees |
+
+: Description of the columns used in this document.
+
+**AFB article (source of the second analysis model, not of data).** The data of Stephan et al. (2020) are in the Zenodo repository (record 3672367), but we do not use them. From this article we take the analysis model: Bayesian multilevel models with three predictors, eight candidate models per response variable and model averaging with WAIC ([Section 3.3](#sec-intro-afb) and [Section 5.8](#sec-part2-plan)).
+
+### 5.2 Software and how to reproduce this document {#sec-software}
+
+All analyses were done in R (`r R.version.string`) with the packages `readxl`, `dplyr`, `tidyr`, `ggplot2`, `lme4`, `lmerTest`, `DHARMa` and `knitr` (R Core Team `r R.version$year`; Wickham 2016; Bates et al. 2015; Kuznetsova et al. 2017; Hartig 2022). The versions used are listed at the end of the document. To repeat everything:
+
+1.  Open the RStudio project (`.Rproj`) so that the working directory is the project folder.
+2.  Check that the file `data/raw/Supplementary_Data_1.xlsx` exists.
+3.  Open `Preliminary-results.qmd` and press **Render** (or run `quarto render Preliminary-results.qmd`). The first chunk installs the packages that are missing (internet needed).
+4.  The result is one HTML file with all tables and figures; the code of every step can be opened with the "Show code" buttons.
+
+### 5.3 Data cleaning {#sec-cleaning}
+
+The cleaning follows the steps below (Manshi's part A, rewritten so that it starts from the raw Excel file and every step can be repeated):
+
+1.  Read each sheet with `read_excel(..., na = c("", "NA", "Not measured"))`. The three ways in which a missing value is written become real `NA`; otherwise numeric columns such as `Consumption.Total` are read as text.
+2.  Remove the completely empty rows (rows without a colony identifier).
+3.  Convert yard, time point and patty treatment into factors with a fixed order of levels (yards: nonBB AB-1, BB AB-1, BC-1, BC-2, BC-3, AB-2).
+4.  Harmonise the coding between sheets: in `PP data TP3` the EFB result is written Y/N and is converted to 1/0, as in the long sheet.
+5.  Create the derived variables of part D: `ddPCR.detect` (1 if the ddPCR ratio is greater than 0, otherwise 0) and `log10.ratio` (log10 of the ratio, only for colonies where the bacterium was detected, because log10(0) does not exist).
+6.  Check the reshaping: a table with one row per colony (`pivot_wider`) must be identical to the authors' wide sheet `EFB for MB test TP1-TP3`.
+7.  Save a clean copy of the data (`data/clean/*.rds`) for the group.
+
+### 5.4 Division of work {#sec-roles}
+
+The work is divided in two parts. In Part 1 each member analyses one block of questions of the EFB article (roles file of Mansi, @tbl-roles1). In Part 2 the same questions are analysed with several families of technique and the model of the AFB article is applied to the EFB data (Part 2 table, @tbl-roles2).
+
+| Part 1 (EFB article) | Questions and tasks | Tests used in R | What we should find |
+|------------------|------------------|------------------|------------------|
+| **A – Data and mites** (Mansi) | Tidy the Excel file and share a clean copy; write what each column means; check whether some groups of colonies have more mites than others at each visit; make the rule for a "real difference" stricter because there are many comparisons; chart of mite numbers | Mann–Whitney test, Bonferroni correction | Most colonies have few mites and a few have many; hence a ranking test instead of means |
+| **B – Does EFB get worse over time?** (Naima) | In each yard, did more colonies get sick between the first and the last visit? At the last visit, do yards differ? Stricter rule. Extra: a second test on the same data, and why the article chose Fisher's test | McNemar–Bowker test, Fisher's test, Bonferroni correction; extra: chi-square test | Up to 17% of colonies sick at the first visit; 12% to 57% three weeks after pollination |
+| **C – Did the protein food help?** (Thao) | Patty versus no patty: did fewer colonies get sick? Were the sick ones less sick? Did colonies that ate more patty do better? Extra: a second test that gives the same answer as the t-test | Fisher's test (sick or not), t-test (how sick), logistic regression and linear model (amount eaten); extra: ANOVA | The patties did not help |
+| **D – Does what we see match the laboratory?** (Hari) | If a colony looks sick, does the laboratory find the bacterium? If it looks very sick, is there more bacterium (log scale)? Check that everyone's results (parts B, C and D) are reliable | Logistic regression, log10 scale and linear model, DHARMa | Yes to both |
+
+: Part 1 – roles in the analysis of the EFB article (summary of the roles file).
+
+| Part 2 | Questions | 1\. Basic parametric | 2\. Basic non-parametric | 3\. Advanced (from the script of each article) | Extra jobs |
+|------------|------------|------------|------------|------------|------------|
+| **A** (Thao) | EFB: groups with more *Varroa*? Does EFB change over time and differ between yards? | ANOVA / t-test (mites); chi-square (yards) | Mann–Whitney; McNemar–Bowker; Fisher (done in Part 1) | Mixed logistic regression (`glmer`) for EFB over time (the article says it fits badly with zeros: show what happens) | Main comparison table; assemble the report |
+| **B** (Hari) | EFB: did the patties help? Do field symptoms match ddPCR? | t-test (severity); chi-square (sick yes/no); Pearson correlation | Mann–Whitney; Fisher; Spearman correlation | GLM with consumption × yard; `glmer` and `lmer` of the EFB script | Introduction; methods table (which test each article used, and why) |
+| **C** (Naima) | Question of the AFB article (spores and symptoms, in both directions) applied to the EFB data: bacterial load (ddPCR) and symptoms | Pearson correlation; linear regression; ANOVA | Spearman correlation; Kruskal–Wallis | Bayesian multilevel model with model averaging (authors' `rethinking` script), applied to the EFB data | Get the Bayesian software working (for C and D) |
+| **D** (Mansi) | Question of the AFB article (adult bees and brood over the season) applied to the EFB population data | Repeated-measures ANOVA or paired t-test; Pearson correlation (bees vs brood) | Friedman or Wilcoxon signed-rank test; Spearman correlation | Bayesian models for bees and brood (authors' script), applied to the EFB data | Discussion: how and why the results changed between techniques |
+
+: Part 2 – plan to compare the techniques (in progress). Rows C and D are the questions of the AFB article translated to the EFB data (see @tbl-mapping); this translation is our proposal and has to be confirmed.
+
+### 5.5 What the two articles did, and the families of technique {#sec-techniques}
+
+| Aspect | EFB article (Gregoris et al. 2026) | AFB article (Stephan et al. 2020) |
+|------------------------|------------------------|------------------------|
+| Design | 219 colonies in 6 yards (one non-blueberry), 3 time points, patties randomised within yards | 40 inoculated colonies in one apiary, 6 sampling dates |
+| Variables | EFB symptoms (0/1), severity score (0–3), ddPCR ratio (many zeros), *Varroa* %, adult bees, brood area | Spores (CFU per bee), Symptoms (score), Bees, Brood (counts and scores) |
+| Inference | Many simple tests, done for each yard separately: Mann–Whitney (*Varroa*), McNemar–Bowker (EFB over time), Fisher's exact test (yards, patties), Student's t-test (severity), linear model with Tukey's HSD; Bonferroni corrections | Bayesian multilevel regression in Stan (functions of McElreath); three predictors and their interactions for each response; eight candidate models per response; the four best averaged with WAIC weights |
+| Advanced models | Mixed-effects logistic and linear models (`lme4`) with colony nested in yard (ddPCR, population); GLM with a consumption × yard interaction; residual checks with DHARMa | Same type of model for four responses (Spores, Symptoms, Bees, Brood); posterior distributions with 67, 89 and 97% credible intervals and the probability that an effect is larger than zero |
+| Reason given by the authors | One non-blueberry yard only; zeros make mixed logistic models fit badly, so McNemar–Bowker is used | Probability of symptoms given spores, with uncertainty, and interactions between continuous predictors |
+
+: Statistical approaches of the two articles.
+
+In the comparison of Part 2 every question is answered with four families of technique:
+
+- **Basic parametric**: chi-square test, Student or Welch t-test, ANOVA with Tukey's HSD, Pearson correlation (Welch 1947; Tukey 1949).
+- **Basic non-parametric / exact**: Fisher's exact test, McNemar's test, Mann–Whitney test, Kruskal–Wallis test, Spearman correlation (McNemar 1947; Bowker 1948; Fisher 1922; Mann and Whitney 1947; Kruskal and Wallis 1952; Spearman 1904).
+- **Advanced analysis of the EFB article**: frequentist mixed-effects logistic and linear models with random effects for yard and colony (Bates et al. 2015; Kuznetsova et al. 2017), and a GLM with interaction.
+- **Advanced analysis of the AFB article**: Bayesian multilevel models with model averaging (McElreath 2020).
+
+The significance level is α = 0.05 everywhere. When several comparisons are made on the same data, the p-values are multiplied by the number of comparisons (Bonferroni correction; Dunn 1961), and values above 1 are set to 1.
+
+### 5.6 Analysis steps of Part 1 {#sec-steps}
+
+**Part A – data and *Varroa* (Mansi).**
+
+1.  Clean the data ([Section 5.3](#sec-cleaning)).
+2.  Describe the mites per 100 bees by yard and time point (n, mean, median and percentage of samples without mites) and draw the distribution (histogram) and a boxplot with a reference line at 1 mite per 100 bees. The *Varroa* sheet has two visits (TP1 and TP2).
+3.  For each visit separately, compare the six yards two by two (15 pairs) with the Mann–Whitney test (`pairwise.wilcox.test`) and the Bonferroni correction (p-values × 15).
+
+**Part B – EFB over time and between yards (Naima).**
+
+1.  Reshape the data to one row per colony and compute the prevalence (percentage of colonies with symptoms) for each yard and time point; colonies not assessed are dropped.
+2.  Within each yard compare TP1 vs TP2, TP2 vs TP3 and TP1 vs TP3 on the colonies assessed at both visits with McNemar's test (with two categories this is the McNemar–Bowker test), Bonferroni × 3. When no colony changed the test is not defined.
+3.  At TP3: Fisher's exact test for (i) the two yards of beekeeper AB-1 and (ii) the four other blueberry yards; pairwise Fisher tests among these four yards with Bonferroni × 6.
+4.  Extra: chi-square test on the same tables, with the expected counts (the test is reliable only if all expected counts are at least 5), at TP3 and at TP1.
+
+**Part C – protein patties (Thao).** At TP3, for the colonies with known patty treatment and known EFB result:
+
+1.  Prevalence: in each yard, Fisher's exact test of patty versus control.
+2.  Severity (average frame score of the symptomatic colonies): Welch's t-test with all yards together, and Student's t-test in each yard (done only when each group has at least two colonies). Extra: one-way ANOVA of the same comparison.
+3.  Consumption (sheet `PP data TP3`, colonies with patties): logistic regression of EFB presence and linear model of severity on yard, consumption and their interaction; the interaction and the main effect of consumption are tested with likelihood-ratio tests (logistic) or F tests (linear). These two models are written in the D script (for the reliability check), and their tests answer the question of part C. Figures: points with a logistic curve and a straight line per yard.
+
+**Part D – field symptoms and ddPCR (Hari).**
+
+1.  Detection: table of field symptoms against ddPCR detection (all time points) and the logistic mixed model `detection ~ symptoms + (1 | Site.ID/Colony)`, reported as an odds ratio with a Wald 95% confidence interval; check with time point added to the model.
+2.  Load: at TP3, among colonies with ddPCR-positive samples, `log10(ratio)` against the EFB score with the linear mixed model `log10(ratio) ~ score + (1 | Site.ID)` and Spearman's correlation as a check without assumptions; repeated with only the symptomatic colonies; extra: does the load at TP2 predict the severity at TP3?
+3.  Sensitivity (added by us to compare with the published estimates): the same models with a base-2 logarithm and with the town (`Site`, four levels) instead of the yard as random effect.
+4.  Reliability (D3): residual checks by simulation with DHARMa for ten models of the project (uniformity, dispersion and outlier tests, 250 simulations each). For 0/1 responses the dispersion test is not informative because the variance is fixed by the mean.
+
+### 5.7 Quality control of the code {#sec-qc}
+
+The four scripts of the members were merged into this document and run on the raw data; their numbers were recomputed. Four points were corrected or harmonised. (i) *Script of part A (*Varroa*)*: in the comparison between yards at TP2 the yard labels of TP1 were used as grouping vector; the two vectors have different lengths, and R recycled the labels without a warning. In this document each time point is filtered first and its own labels are used. (ii) *Script of part C (patties)*: the comment for yard BC-2 repeats the numbers of BC-1; the values of BC-2 are those of the table in [Section 6.4](#sec-results-patties). (iii) Hard-coded file paths (`C:/Users/...`) and `install.packages()` calls inside the scripts were replaced by one relative path and the setup chunk. (iv) The first two logistic models of the script of part D are written twice; the duplicate was removed. For the consumption analysis of part C we used the sheet `PP data TP3` for both the figures and the models, because the two sheets that contain patty consumption differ slightly (see [Section 6.1](#sec-results-cleaning)).
+
+### 5.8 Plan of Part 2 (in progress) {#sec-part2-plan}
+
+Part 2 repeats the questions of Part 1 with the four families of technique ([Section 5.5](#sec-techniques)) and applies the model of the AFB article to the EFB data. Its steps are:
+
+1.  Get the authors' R and Stan script of the AFB article working on our computers (`rethinking` package and Stan; McElreath 2020).
+2.  Choose which EFB variables play the role of the four variables of the AFB article. Our proposal is in @tbl-mapping.
+3.  For each response, fit the eight candidate models (three predictors and all combinations of their interactions), compare them with WAIC, average the four best and summarise the posterior with 67, 89 and 97% credible intervals (Stephan et al. 2020).
+4.  For each question of Part 1, collect the result of the four families in one table (effect, p-value or credible interval, decision).
+5.  Define a clear rule to compare p-values with credible intervals, and update the discussion.
+
+| AFB article | EFB data (our proposal, to be confirmed) | Problem to solve |
+|------------------------|------------------------|------------------------|
+| Spores (CFU per bee) | ddPCR ratio of *M. plutonius* (`EFB.ratio.ddPCR`) | 47% of the values are exactly zero; use the log scale for the positive values, or a model for zeros |
+| Symptoms (cumulative score of the brood frames) | EFB score (0–3) and/or EFB presence (0/1) | The score exists only at TP3; presence is binary and rare at TP1 and TP2 |
+| Bees (colony size) | Adult bees in frames (`Adult`, sheet `Population data`) | Measured at TP1 and TP2 only |
+| Brood | Brood area in frames (`Brood`, sheet `Population data`) | Measured at TP1 and TP2 only |
+| Time (six dates) | Time point (TP1–TP3) | Only three visits, and the colonies are moved after TP2 |
+| Random effect (colony) | Colony nested in yard | Only six yards |
+
+: Proposed correspondence between the variables of the AFB article and those of the EFB data.
+
+## 6. Results {#sec-results}
+
+*Everything in this section comes from our own analysis of the raw data file, following the four R scripts of Part 1 (parts A to D). The code of each step can be opened with the "Show code" buttons. In the tables, a \* after a p-value means significant at α = 0.05 after the correction named in the caption.*
+
+### 6.1 Part A: data cleaning and data quality (Mansi) {#sec-results-cleaning}
+
+```{r}
+#| label: data-load
+
+# ---- file and coding of missing values ----
+path <- list.files("data", pattern = "^Supplementary_Data_1.*\\.xlsx$", full.names = TRUE,
+                   recursive = TRUE)               # normally data/raw/Supplementary_Data_1.xlsx
+if (length(path) == 0) {
+  stop("Excel file not found. Put Supplementary_Data_1.xlsx in the folder data/raw/ of the project ",
+       "(the working directory must be the project folder).")
+}
+path <- path[1]
+na_codes <- c("", "NA", "Not measured")
+yards <- c("nonBB AB-1", "BB AB-1", "BC-1", "BC-2", "BC-3", "AB-2")
+tps   <- c("TP1", "TP2", "TP3")
+
+# ---- long EFB sheet: one row per colony and time point ----
+raw_long <- read_excel(path, sheet = "EFB data TP1-TP3", na = na_codes)
+efb <- raw_long %>%
+  filter(!is.na(Colony)) %>%                         # remove the empty rows
+  mutate(Site.ID    = factor(Site.ID, levels = yards),
+         Time.point = factor(Time.point, levels = tps),
+         PP         = factor(PP, levels = c("N", "Y")),
+         # new variables used in part D
+         ddPCR.detect = ifelse(EFB.ratio.ddPCR > 0, 1, 0),
+         log10.ratio  = ifelse(EFB.ratio.ddPCR > 0, log10(EFB.ratio.ddPCR), NA_real_),
+         Symptoms = factor(EFB.incidence, levels = c(0, 1),
+                           labels = c("Asymptomatic", "Symptomatic")))
+
+# ---- Varroa sheet ----
+raw_var <- read_excel(path, sheet = "Varroa data", na = na_codes)
+varroa <- raw_var %>%
+  filter(!is.na(Colony)) %>%
+  mutate(Site.ID    = factor(Site.ID, levels = yards),
+         Time.point = factor(Time.point, levels = c("TP1", "TP2")))
+
+# ---- patty consumption sheet (colonies with patties, TP3) ----
+raw_con <- read_excel(path, sheet = "PP data TP3", na = na_codes)
+con <- raw_con %>%
+  filter(!is.na(Colony)) %>%
+  mutate(Site.ID = factor(Site.ID, levels = yards),
+         EFB.incidence = ifelse(EFB.incidence == "Y", 1, 0))   # Y/N -> 1/0
+
+# ---- one row per colony (needed for the McNemar tests) ----
+wide <- efb %>%
+  select(Site.ID, Colony, Time.point, EFB.incidence) %>%
+  pivot_wider(names_from = Time.point, values_from = EFB.incidence)
+
+# ---- check: our wide table must equal the authors' wide sheet ----
+mb_sheet <- read_excel(path, sheet = "EFB for MB test TP1-TP3", na = na_codes)
+chk_w <- inner_join(wide, mb_sheet[, c("Colony", "EFB.TP1", "EFB.TP2", "EFB.TP3")],
+                    by = "Colony")
+wide_ok <- nrow(chk_w) == nrow(wide) &&
+  isTRUE(all.equal(chk_w$TP1, chk_w$EFB.TP1)) &&
+  isTRUE(all.equal(chk_w$TP2, chk_w$EFB.TP2)) &&
+  isTRUE(all.equal(chk_w$TP3, chk_w$EFB.TP3))
+
+# ---- patty consumption: do the two sheets agree? ----
+long_con <- efb %>% filter(Time.point == "TP3", PP == "Y", !is.na(Consumption.Total))
+cmp_con <- inner_join(long_con %>% select(Colony, Consumption.Total),
+                      con %>% select(Colony, Total.PP.consumed), by = "Colony")
+con_diff <- abs(cmp_con$Consumption.Total - cmp_con$Total.PP.consumed)
+
+# ---- save a clean copy for the group ----
+try({
+  dir.create("data/clean", recursive = TRUE, showWarnings = FALSE)
+  saveRDS(efb,    "data/clean/efb.rds")
+  saveRDS(varroa, "data/clean/varroa.rds")
+}, silent = TRUE)
+```
+
+```{r}
+#| label: tbl-quality
+#| tbl-cap: "Cleaning of the sheets used in this document: rows read, empty rows removed and missing values in the main variables."
+
+quality <- data.frame(
+  Sheet = c("EFB data TP1-TP3", "Varroa data", "PP data TP3"),
+  Rows_read = c(nrow(raw_long), nrow(raw_var), nrow(raw_con)),
+  Empty_rows_removed = c(nrow(raw_long) - nrow(efb), nrow(raw_var) - nrow(varroa),
+                         nrow(raw_con) - nrow(con)),
+  Rows_analysed = c(nrow(efb), nrow(varroa), nrow(con)),
+  Colonies = c(n_distinct(efb$Colony), n_distinct(varroa$Colony), n_distinct(con$Colony)),
+  Missing_values = c(
+    paste0("EFB.incidence: ", sum(is.na(efb$EFB.incidence)),
+           "; ddPCR ratio: ", sum(is.na(efb$EFB.ratio.ddPCR)),
+           "; PP: ", sum(is.na(efb$PP))),
+    paste0("Mite.percent: ", sum(is.na(varroa$Mite.percent))),
+    paste0("Total.PP.consumed: ", sum(is.na(con$Total.PP.consumed)))))
+kable(quality, align = "lrrrrl",
+      col.names = c("Sheet", "Rows read", "Empty rows removed", "Rows analysed",
+                    "Colonies", "Missing values"))
+```
+
+The long EFB sheet had `r nrow(raw_long)` rows, of which `r nrow(raw_long) - nrow(efb)` were completely empty; after removing them `r nrow(efb)` rows remained, that is `r n_distinct(efb$Colony)` colonies at three time points (@tbl-quality). Reading the sheets with the three missing-value codes made all numeric columns numeric. Reshaping the long sheet to one row per colony reproduced the authors' wide sheet exactly (`r ifelse(wide_ok, "check passed", "CHECK FAILED")`). The meaning of each column is described in @tbl-columns.
+
+Five features of the data matter for the analyses. (i) EFB symptoms are missing for `r sum(is.na(efb$EFB.incidence))` of the `r nrow(efb)` colony-visits, so the number of colonies differs between time points (for example `r sum(!is.na(wide$TP1))`, `r sum(!is.na(wide$TP2))` and `r sum(!is.na(wide$TP3))` colonies at TP1, TP2 and TP3). (ii) The severity score exists only at TP3. (iii) `r sum(efb$EFB.ratio.ddPCR == 0, na.rm = TRUE)` of the `r sum(!is.na(efb$EFB.ratio.ddPCR))` ddPCR ratios (`r round(100 * mean(efb$EFB.ratio.ddPCR == 0, na.rm = TRUE))`%) are exactly zero. (iv) The *Varroa* sheet is unbalanced: the two yards of beekeeper AB-1 have only `r sum(varroa$Time.point == "TP1" & varroa$Site.ID == "nonBB AB-1")` and `r sum(varroa$Time.point == "TP1" & varroa$Site.ID == "BB AB-1")` samples at TP1, but `r sum(varroa$Time.point == "TP2" & varroa$Site.ID == "nonBB AB-1")` and `r sum(varroa$Time.point == "TP2" & varroa$Site.ID == "BB AB-1")` at TP2. (v) Patty consumption is stored in two sheets: for `r nrow(long_con)` colonies in the long sheet and for `r nrow(con)` colonies in `PP data TP3`; for the `r nrow(cmp_con)` colonies present in both, the values agree except for `r sum(con_diff > 0.05, na.rm = TRUE)` colonies (largest difference `r round(max(con_diff, na.rm = TRUE), 1)` percentage points). We used the sheet `PP data TP3`.
+
+### 6.2 Part A: *Varroa* infestation among yards (Mansi) {#sec-results-varroa}
+
+```{r}
+#| label: fig-varroa-hist
+#| fig-cap: "Distribution of the infestation with Varroa (mites per 100 bees) among colonies at TP1 and TP2. Most colonies have few or no mites and a few have many."
+#| fig-height: 3.2
+
+ggplot(varroa, aes(x = Mite.percent)) +
+  geom_histogram(bins = 30, fill = "#4C78A8", colour = "white") +
+  facet_wrap(~ Time.point) +
+  labs(x = "Mites per 100 bees", y = "Number of colonies")
+```
+
+```{r}
+#| label: tbl-varroa-desc
+#| tbl-cap: "Varroa infestation (mites per 100 bees) by yard and time point."
+
+va_desc <- varroa %>%
+  group_by(Time.point, Site.ID) %>%
+  summarise(n = n(), Mean = mean(Mite.percent), Median = median(Mite.percent),
+            SD = sd(Mite.percent), Zeros = 100 * mean(Mite.percent == 0),
+            .groups = "drop")
+# BC-3: share of samples without mites (text below)
+bc3_z <- va_desc$Zeros[va_desc$Site.ID == "BC-3"]                  # TP1, TP2
+bc3_zero_txt <- if (all(bc3_z == 0)) "no sample was free of mites" else
+  paste0(round(bc3_z[1]), "% of the samples without mites at TP1 and ", round(bc3_z[2]), "% at TP2")
+kable(va_desc, digits = 2, align = "llrrrrr",
+      col.names = c("Time point", "Yard", "n", "Mean", "Median", "SD",
+                    "Samples without mites (%)"))
+
+# yards whose mean infestation went up from TP1 to TP2
+mean_tp   <- tapply(varroa$Mite.percent, list(varroa$Site.ID, varroa$Time.point), mean)
+up_yards   <- rownames(mean_tp)[mean_tp[, "TP2"] > mean_tp[, "TP1"]]
+down_yards <- setdiff(rownames(mean_tp), up_yards)
+```
+
+```{r}
+#| label: fig-varroa-box
+#| fig-cap: "Varroa infestation by yard and time point. Boxes show the median and the quartiles, points are single colonies, and the dashed red line marks 1 mite per 100 bees."
+#| fig-height: 4
+
+ggplot(varroa, aes(x = Site.ID, y = Mite.percent)) +
+  geom_boxplot(outlier.shape = NA, fill = "grey92") +
+  geom_jitter(width = 0.15, size = 0.8, alpha = 0.45) +
+  geom_hline(yintercept = 1, linetype = "dashed", colour = "red") +
+  facet_wrap(~ Time.point) +
+  labs(x = "Yard", y = "Mites per 100 bees") +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1))
+```
+
+The distribution of the infestation is strongly right-skewed (@fig-varroa-hist): `r sum(varroa$Mite.percent == 0)` of the `r nrow(varroa)` samples (`r round(100 * mean(varroa$Mite.percent == 0))`%) had no mites, the median was `r median(varroa$Mite.percent)` mites per 100 bees and the maximum was `r max(varroa$Mite.percent)`. Yard BC-3 had by far the highest infestation (median `r round(va_desc$Median[va_desc$Site.ID == "BC-3" & va_desc$Time.point == "TP1"], 2)` at TP1 and `r round(va_desc$Median[va_desc$Site.ID == "BC-3" & va_desc$Time.point == "TP2"], 2)` at TP2; `r bc3_zero_txt`), while in `r and_list(va_desc$Site.ID[va_desc$Time.point == "TP1" & va_desc$Zeros > 50])` more than half of the samples at TP1 had no mites (@tbl-varroa-desc, @fig-varroa-box). The mean infestation was higher at TP2 than at TP1 in `r length(up_yards)` of the 6 yards (all except `r paste(down_yards, collapse = ", ")`). At TP2 the mean was above 1 mite per 100 bees in `r and_list(paste0(rownames(mean_tp)[mean_tp[, "TP2"] > 1], " (", sprintf("%.1f", mean_tp[mean_tp[, "TP2"] > 1, "TP2"]), ")"))`.
+
+```{r}
+#| label: varroa-pairs
+
+# Mansi's test: Mann-Whitney for each pair of yards, Bonferroni correction (x15).
+# One time point at a time: filter first, then use the labels of the same time point.
+pw_mw <- function(tp) {
+  d <- droplevels(varroa %>% filter(Time.point == tp))
+  p <- suppressWarnings(pairwise.wilcox.test(d$Mite.percent, d$Site.ID,
+                                             p.adjust.method = "bonferroni"))$p.value
+  out <- as.data.frame(as.table(p))                    # long format: row yard, column yard
+  out <- out[!is.na(out$Freq), ]
+  data.frame(Pair = paste(out$Var2, "vs", out$Var1), p_adj = out$Freq)
+}
+pv1 <- pw_mw("TP1")
+pv2 <- pw_mw("TP2")
+stopifnot(identical(pv1$Pair, pv2$Pair), nrow(pv1) == 15)
+
+# What the original call for TP2 gave (yard labels of TP1 used by mistake)
+tp1d <- varroa %>% filter(Time.point == "TP1")
+tp2d <- varroa %>% filter(Time.point == "TP2")
+p_wrong <- suppressWarnings(pairwise.wilcox.test(tp2d$Mite.percent, tp1d$Site.ID,
+                                                 p.adjust.method = "bonferroni"))$p.value
+n_wrong <- sum(p_wrong < 0.05, na.rm = TRUE)
+
+# number of significant pairs that involve BC-3
+bc3_n <- function(pv) sum(pv$p_adj < 0.05 & grepl("BC-3", pv$Pair))
+
+# text about the two yards of beekeeper AB-1 (used in the paragraph below)
+ab1_p <- c(pv1$p_adj[pv1$Pair == "nonBB AB-1 vs BB AB-1"],
+           pv2$p_adj[pv2$Pair == "nonBB AB-1 vs BB AB-1"])
+ab1_txt <- if (fp(ab1_p[1]) == fp(ab1_p[2])) {
+  paste0(ptxt(ab1_p[1]), " at both time points")
+} else {
+  paste0(ptxt(ab1_p[1]), " at TP1 and ", ptxt(ab1_p[2]), " at TP2")
+}
+```
+
+```{r}
+#| label: tbl-varroa-pairs
+#| tbl-cap: "Pairwise comparisons of Varroa infestation between the six yards at each time point (Mann-Whitney tests, Bonferroni correction x15; adjusted p-values). * = significant at 0.05."
+
+kable(data.frame(pv1$Pair, fpf(pv1$p_adj), fpf(pv2$p_adj)), align = "lrr",
+      col.names = c("Pair of yards", "TP1 adjusted p", "TP2 adjusted p"))
+```
+
+After the Bonferroni correction `r sum(pv1$p_adj < 0.05)` of the 15 pairs of yards differ significantly at TP1 and `r sum(pv2$p_adj < 0.05)` at TP2 (@tbl-varroa-pairs). Yard BC-3 is the one that stands out: `r bc3_n(pv1)` of its 5 comparisons with the other yards are significant at TP1 and `r bc3_n(pv2)` of 5 at TP2. The two yards of beekeeper AB-1 do not differ significantly (adjusted `r ab1_txt`). With the yard labels of TP1 (the call of the original script), the TP2 comparison would have given `r n_wrong` significant pairs instead of `r sum(pv2$p_adj < 0.05)`.
+
+### 6.3 Part B: EFB over time and between yards (Naima) {#sec-results-time}
+
+```{r}
+#| label: fig-prevalence
+#| fig-cap: "Prevalence of EFB (percentage of colonies with symptoms) by yard and time point. The number above each bar is the number of colonies assessed."
+#| fig-width: 9
+#| fig-height: 3.6
+
+prev <- bind_rows(lapply(yards, function(y) {
+  bind_rows(lapply(tps, function(tp) {
+    x <- wide[[tp]][wide$Site.ID == y]
+    x <- x[!is.na(x)]                                  # colonies not assessed are dropped
+    data.frame(Yard = y, TP = tp, N = length(x), Sick = sum(x), Prev = 100 * mean(x))
+  }))
+}))
+prev$Yard <- factor(prev$Yard, levels = yards)
+
+ggplot(prev, aes(x = TP, y = Prev)) +
+  geom_col(fill = "#4C78A8") +
+  geom_text(aes(label = N), vjust = -0.4, size = 3) +
+  facet_wrap(~ Yard, nrow = 1) +
+  scale_y_continuous(limits = c(0, 68)) +
+  labs(x = "Time point", y = "Colonies with EFB symptoms (%)")
+```
+
+```{r}
+#| label: tbl-prevalence
+#| tbl-cap: "Colonies with EFB symptoms / colonies assessed (percentage) by yard and time point."
+
+prev_tab <- prev %>%
+  mutate(txt = paste0(Sick, "/", N, " (", round(Prev), "%)")) %>%
+  select(Yard, TP, txt) %>%
+  pivot_wider(names_from = TP, values_from = txt)
+kable(prev_tab, align = "lrrr", col.names = c("Yard", "TP1", "TP2", "TP3"))
+```
+
+At TP1 the prevalence was between `r round(min(prev$Prev[prev$TP == "TP1"]), 1)`% and `r round(max(prev$Prev[prev$TP == "TP1"]), 1)`% in the six yards, it was between `r round(min(prev$Prev[prev$TP == "TP2"]), 1)`% and `r round(max(prev$Prev[prev$TP == "TP2"]), 1)`% at TP2, and it was highest in every yard at TP3, between `r round(min(prev$Prev[prev$TP == "TP3"]), 1)`% (BC-1) and `r round(max(prev$Prev[prev$TP == "TP3"]), 1)`% (BC-2) (@fig-prevalence, @tbl-prevalence). In the beekeeper AB-1 the prevalence at TP3 was `r round(prev$Prev[prev$Yard == "BB AB-1" & prev$TP == "TP3"], 1)`% in the blueberry yard and `r round(prev$Prev[prev$Yard == "nonBB AB-1" & prev$TP == "TP3"], 1)`% in the non-blueberry yard.
+
+```{r}
+#| label: tbl-mcnemar
+#| tbl-cap: "Change of EFB between time points inside each yard (colonies assessed at both times). b = healthy then sick, c = sick then healthy. Adjusted p-values of the McNemar-Bowker test (chi-square with continuity correction), Bonferroni correction x3 within each yard. - = not defined because no colony changed. * = significant at 0.05."
+
+mc_cells <- function(x, y) {
+  ok  <- !is.na(x) & !is.na(y)
+  tab <- table(factor(x[ok], levels = 0:1), factor(y[ok], levels = 0:1))  # always 2 x 2
+  b <- tab[1, 2]; cc <- tab[2, 1]
+  c(n = sum(tab), b = b, c = cc,
+    p_chi = if (b + cc == 0) NA_real_ else mcnemar.test(tab)$p.value)
+}
+comps <- list(c("TP1", "TP2"), c("TP2", "TP3"), c("TP1", "TP3"))
+mcn <- bind_rows(lapply(yards, function(y) {
+  d <- wide[wide$Site.ID == y, ]
+  bind_rows(lapply(comps, function(cp) {
+    r <- mc_cells(d[[cp[1]]], d[[cp[2]]])
+    data.frame(Yard = y, Comparison = paste(cp, collapse = " vs "),
+               n = r[["n"]], b = r[["b"]], c = r[["c"]], p_chi = r[["p_chi"]])
+  }))
+}))
+mcn <- mcn %>% group_by(Yard) %>% mutate(padj_chi = pmin(1, p_chi * 3)) %>% ungroup()
+
+kable(data.frame(mcn$Yard, mcn$Comparison, mcn$n, mcn$b, mcn$c, fpf(mcn$padj_chi)),
+      align = "llrrrr",
+      col.names = c("Yard", "Comparison", "n", "b", "c", "McNemar-Bowker adjusted p"))
+
+sig_chi <- tapply(mcn$padj_chi < 0.05 & !is.na(mcn$padj_chi), mcn$Yard, any)
+n_sig <- function(cmp) sum(mcn$padj_chi[mcn$Comparison == cmp] < 0.05, na.rm = TRUE)
+```
+
+Inside each yard, EFB increased significantly in `r sum(sig_chi)` of the 6 yards (`r and_list(names(sig_chi)[sig_chi])`) (@tbl-mcnemar). The change between TP2 and TP3 is significant in `r n_sig("TP2 vs TP3")` yards and the comparison TP1 versus TP3 in `r n_sig("TP1 vs TP3")`; the comparison TP1 versus TP2 is significant in `r n_sig("TP1 vs TP2")` yards. In `r and_list(mcn$Yard[mcn$Comparison == "TP1 vs TP2" & is.na(mcn$p_chi)])` there was no change between TP1 and TP2, so that test is not defined. The `r sum(!sig_chi)` yards without a significant change are `r and_list(names(sig_chi)[!sig_chi])`. In BC-1 only `r prev$Sick[prev$Yard == "BC-1" & prev$TP == "TP3"]` of `r prev$N[prev$Yard == "BC-1" & prev$TP == "TP3"]` colonies were sick at TP3 (smallest adjusted p-value `r fp(min(mcn$padj_chi[mcn$Yard == "BC-1"], na.rm = TRUE))`), and in BC-3 the prevalence was `r round(prev$Prev[prev$Yard == "BC-3" & prev$TP == "TP1"], 1)`% at TP1, `r round(prev$Prev[prev$Yard == "BC-3" & prev$TP == "TP2"], 1)`% at TP2 and `r round(prev$Prev[prev$Yard == "BC-3" & prev$TP == "TP3"], 1)`% at TP3 (smallest adjusted p-value `r fp(min(mcn$padj_chi[mcn$Yard == "BC-3"], na.rm = TRUE))`).
+
+```{r}
+#| label: tp3-yards
+
+# Contingency tables at TP3 (and TP1 for the sparse example)
+a <- wide %>% filter(Site.ID %in% c("BB AB-1", "nonBB AB-1"), !is.na(TP3)) %>% droplevels()
+tab_ab1 <- table(Yard = a$Site.ID, Sick = a$TP3)
+four <- c("BC-1", "BC-2", "BC-3", "AB-2")
+b <- wide %>% filter(Site.ID %in% four, !is.na(TP3))
+b$Site.ID <- factor(b$Site.ID, levels = four)
+tab4 <- table(Yard = b$Site.ID, Sick = b$TP3)
+t1 <- wide %>% filter(Site.ID %in% four, !is.na(TP1))
+t1$Site.ID <- factor(t1$Site.ID, levels = four)
+tab4_tp1 <- table(Yard = t1$Site.ID, Sick = t1$TP1)
+
+chi_info <- function(tab) {                          # extra test: chi-square and expected counts
+  ct <- suppressWarnings(chisq.test(tab))
+  c(p = ct$p.value, minexp = min(ct$expected))
+}
+tp3_yards <- data.frame(
+  Comparison = c("AB-1: blueberry vs non-blueberry yard, TP3",
+                 "Four blueberry yards, TP3", "Four blueberry yards, TP1"),
+  N = c(sum(tab_ab1), sum(tab4), sum(tab4_tp1)),
+  fisher_p = c(fisher.test(tab_ab1)$p.value, fisher.test(tab4)$p.value,
+               fisher.test(tab4_tp1)$p.value),
+  chi_p = c(chi_info(tab_ab1)[["p"]], chi_info(tab4)[["p"]], chi_info(tab4_tp1)[["p"]]),
+  minexp = c(chi_info(tab_ab1)[["minexp"]], chi_info(tab4)[["minexp"]], chi_info(tab4_tp1)[["minexp"]]))
+
+# pairwise Fisher tests among the four yards (6 pairs, Bonferroni x6)
+prs <- combn(four, 2)
+pw_fisher <- bind_rows(lapply(seq_len(ncol(prs)), function(i) {
+  t2 <- tab4[prs[, i], ]
+  data.frame(Pair = paste(prs[, i], collapse = " vs "),
+             fisher_p = fisher.test(t2)$p.value,
+             chi_p = suppressWarnings(chisq.test(t2))$p.value)
+}))
+pw_fisher$fisher_adj <- pmin(1, pw_fisher$fisher_p * 6)
+pw_fisher$chi_adj    <- pmin(1, pw_fisher$chi_p * 6)
+```
+
+```{r}
+#| label: tbl-tp3-yards
+#| tbl-cap: "Do yards differ in EFB prevalence? Fisher's exact test (main test) and chi-square test (extra, Yates correction for 2 x 2 tables). The smallest expected count of the chi-square test is shown: values below 5 make this test unreliable. * = significant at 0.05."
+
+ty <- data.frame(tp3_yards$Comparison, tp3_yards$N, fpf(tp3_yards$fisher_p),
+                 fpf(tp3_yards$chi_p), round(tp3_yards$minexp, 1))
+kable(ty, align = "lrrrr",
+      col.names = c("Comparison", "N colonies", "Fisher p", "Chi-square p",
+                    "Smallest expected count"))
+```
+
+```{r}
+#| label: tbl-pairwise-fisher
+#| tbl-cap: "Pairwise comparisons of EFB prevalence at TP3 between the four blueberry yards (Bonferroni correction x6). * = significant at 0.05."
+
+pf <- data.frame(pw_fisher$Pair, fp(pw_fisher$fisher_p), fpf(pw_fisher$fisher_adj),
+                 fpf(pw_fisher$chi_adj))
+kable(pf, align = "lrrr",
+      col.names = c("Pair of yards", "Fisher p (unadjusted)", "Fisher p (adjusted)",
+                    "Chi-square p (adjusted, extra)"))
+```
+
+At TP3 the two yards of beekeeper AB-1 differ in prevalence (`r round(100 * tab_ab1["BB AB-1", "1"] / sum(tab_ab1["BB AB-1", ]))`% in the blueberry yard against `r round(100 * tab_ab1["nonBB AB-1", "1"] / sum(tab_ab1["nonBB AB-1", ]))`% in the non-blueberry yard; Fisher `r ptxt(tp3_yards$fisher_p[1])`) and the four blueberry-only yards differ among them (`r round(100 * tab4["BC-1", "1"] / sum(tab4["BC-1", ]))`% to `r round(100 * tab4["BC-2", "1"] / sum(tab4["BC-2", ]))`%; Fisher `r ptxt(tp3_yards$fisher_p[2])`) (@tbl-tp3-yards). The extra chi-square test gives the same decision in both comparisons, and for the four yards at TP3 all expected counts are at least 5 (smallest `r round(tp3_yards$minexp[2], 1)`). At TP1 the situation is different: with `r sum(tab4_tp1[, "1"])` sick colonies among `r sum(tab4_tp1)`, the smallest expected count of the chi-square test is only `r round(tp3_yards$minexp[3], 1)`, so the test is not valid, while Fisher's exact test can still be used (Fisher `r ptxt(tp3_yards$fisher_p[3])`, chi-square `r ptxt(tp3_yards$chi_p[3])`). In the pairwise comparisons only `r and_list(pw_fisher$Pair[pw_fisher$fisher_adj < 0.05])` stays significant after the Bonferroni correction (Fisher adjusted `r ptxt(pw_fisher$fisher_adj[pw_fisher$fisher_adj < 0.05][1])`; chi-square adjusted `r ptxt(pw_fisher$chi_adj[pw_fisher$fisher_adj < 0.05][1])`; @tbl-pairwise-fisher).
+
+### 6.4 Part C: protein patties (Thao) {#sec-results-patties}
+
+```{r}
+#| label: patty-data
+
+# TP3 colonies with known patty treatment and known EFB result
+tp3 <- efb %>% filter(Time.point == "TP3", !is.na(PP), !is.na(EFB.incidence))
+sick <- tp3 %>% filter(EFB.incidence == 1, !is.na(EFB.score))      # symptomatic colonies
+pat_cols <- c(N = "#A7C7E7", Y = "#F7A8C4")
+
+# Q1: Fisher's exact test, patty versus control, one yard at a time
+patty_yard <- bind_rows(lapply(yards, function(y) {
+  d <- tp3 %>% filter(Site.ID == y)
+  tab <- table(PP = d$PP, Sick = d$EFB.incidence)
+  data.frame(Yard = y, nC = sum(tab["N", ]), sickC = tab["N", "1"],
+             nP = sum(tab["Y", ]), sickP = tab["Y", "1"],
+             fisher_p = fisher.test(tab)$p.value)
+}))
+
+# Q2: severity of the symptomatic colonies, Student's t-test in each yard
+sev_yard <- bind_rows(lapply(yards, function(y) {
+  d <- sick %>% filter(Site.ID == y)
+  nC <- sum(d$PP == "N"); nP <- sum(d$PP == "Y")
+  ok <- nC >= 2 && nP >= 2                             # a test needs 2+ colonies per group
+  tt <- if (ok) t.test(EFB.score ~ PP, data = d, var.equal = TRUE) else NULL
+  data.frame(Yard = y, nC = nC, nP = nP,
+             meanC = mean(d$EFB.score[d$PP == "N"]), meanP = mean(d$EFB.score[d$PP == "Y"]),
+             student_t  = if (ok) unname(tt$statistic) else NA_real_,
+             student_df = if (ok) unname(tt$parameter) else NA_real_,
+             student_p  = if (ok) tt$p.value else NA_real_)
+}))
+n_tested <- sum(!is.na(sev_yard$student_p))                         # yards that could be tested
+n_nosig  <- sum(sev_yard$student_p >= 0.05, na.rm = TRUE)           # ... and not significant
+
+# all yards together: Welch's t-test (the default of t.test), Student's t-test and ANOVA
+sev_welch <- t.test(EFB.score ~ PP, data = sick)
+sev_stud  <- t.test(EFB.score ~ PP, data = sick, var.equal = TRUE)
+sev_aov   <- summary(aov(EFB.score ~ PP, data = sick))[[1]]
+pool_sev <- list(meanC = mean(sick$EFB.score[sick$PP == "N"]),
+                 meanP = mean(sick$EFB.score[sick$PP == "Y"]),
+                 sdC = sd(sick$EFB.score[sick$PP == "N"]),
+                 sdP = sd(sick$EFB.score[sick$PP == "Y"]),
+                 nC = sum(sick$PP == "N"), nP = sum(sick$PP == "Y"))
+```
+
+```{r}
+#| label: fig-patty-inc
+#| fig-cap: "EFB prevalence at TP3 in control colonies and in colonies that received protein patties, by yard. The number above each bar is the number of colonies."
+#| fig-width: 8
+#| fig-height: 3.6
+
+inc_plot <- tp3 %>% group_by(Site.ID, PP) %>%
+  summarise(n = n(), Pct = 100 * mean(EFB.incidence), .groups = "drop")
+ggplot(inc_plot, aes(x = Site.ID, y = Pct, fill = PP)) +
+  geom_col(position = position_dodge(0.9), colour = "black") +
+  geom_text(aes(label = n), position = position_dodge(0.9), vjust = -0.4, size = 3) +
+  scale_fill_manual(values = pat_cols, labels = c(N = "Control", Y = "Patty")) +
+  scale_y_continuous(limits = c(0, 75)) +
+  labs(x = "Yard", y = "Colonies with EFB symptoms at TP3 (%)", fill = NULL)
+```
+
+```{r}
+#| label: tbl-patty-inc
+#| tbl-cap: "Effect of protein patties on EFB prevalence at TP3: sick colonies / colonies assessed in each group and Fisher's exact test, yard by yard. * = significant at 0.05."
+
+pi_yard <- data.frame(
+  Yard = patty_yard$Yard,
+  Control = paste0(patty_yard$sickC, "/", patty_yard$nC, " (", round(100 * patty_yard$sickC / patty_yard$nC, 1), "%)"),
+  Patty = paste0(patty_yard$sickP, "/", patty_yard$nP, " (", round(100 * patty_yard$sickP / patty_yard$nP, 1), "%)"),
+  Fisher = fpf(patty_yard$fisher_p))
+kable(pi_yard, align = "lrrr",
+      col.names = c("Yard", "Control: sick / assessed", "Patty: sick / assessed", "Fisher p"))
+```
+
+Protein patties did not reduce the prevalence of EFB (@fig-patty-inc, @tbl-patty-inc). The analysis includes `r nrow(tp3)` colonies, `r sum(tp3$PP == "N")` controls and `r sum(tp3$PP == "Y")` with patties. In no yard was the difference between patty and control colonies significant (Fisher p between `r fp(min(patty_yard$fisher_p))` and `r fp(max(patty_yard$fisher_p))`); in the two yards with the largest apparent differences, BB AB-1 and BC-3, the colonies with patties were in fact more often sick than the controls (BB AB-1: `r round(100 * patty_yard$sickP[patty_yard$Yard == "BB AB-1"] / patty_yard$nP[patty_yard$Yard == "BB AB-1"], 1)`% against `r round(100 * patty_yard$sickC[patty_yard$Yard == "BB AB-1"] / patty_yard$nC[patty_yard$Yard == "BB AB-1"], 1)`%; BC-3: `r round(100 * patty_yard$sickP[patty_yard$Yard == "BC-3"] / patty_yard$nP[patty_yard$Yard == "BC-3"], 1)`% against `r round(100 * patty_yard$sickC[patty_yard$Yard == "BC-3"] / patty_yard$nC[patty_yard$Yard == "BC-3"], 1)`%).
+
+```{r}
+#| label: fig-patty-sev
+#| fig-cap: "EFB severity (average frame score) of the symptomatic colonies at TP3, by yard and patty treatment. Points are colonies; the horizontal black bar is the mean."
+#| fig-width: 9
+#| fig-height: 3.6
+
+ggplot(sick, aes(x = PP, y = EFB.score, colour = PP)) +
+  geom_jitter(width = 0.12, height = 0, size = 1.8, alpha = 0.85) +
+  stat_summary(fun = mean, geom = "crossbar", width = 0.5, colour = "black", linewidth = 0.3) +
+  facet_wrap(~ Site.ID, nrow = 1) +
+  scale_colour_manual(values = c(N = "#4C78A8", Y = "#E45756"), guide = "none") +
+  scale_x_discrete(labels = c(N = "Control", Y = "Patty")) +
+  labs(x = NULL, y = "EFB score (symptomatic colonies)")
+```
+
+```{r}
+#| label: tbl-patty-sev
+#| tbl-cap: "Effect of protein patties on the severity of EFB in symptomatic colonies at TP3 (average frame score). Student's t-test in each yard (done only when each group has at least two colonies); for all yards together Welch's t-test (the default of t.test), Student's t-test and the one-way ANOVA (extra). * = significant at 0.05."
+
+ps_yard <- data.frame(
+  Group = sev_yard$Yard,
+  Control = paste0(sprintf("%.2f", sev_yard$meanC), " (n = ", sev_yard$nC, ")"),
+  Patty = paste0(sprintf("%.2f", sev_yard$meanP), " (n = ", sev_yard$nP, ")"),
+  Test = "Student's t-test",
+  Result = ifelse(is.na(sev_yard$student_t), "-",
+                  paste0("t = ", sprintf("%.2f", sev_yard$student_t), ", df = ", sev_yard$student_df)),
+  p = fpf(sev_yard$student_p))
+pool_cols <- list(Control = paste0(sprintf("%.2f", pool_sev$meanC), " (n = ", pool_sev$nC, ")"),
+                  Patty = paste0(sprintf("%.2f", pool_sev$meanP), " (n = ", pool_sev$nP, ")"))
+ps_pool <- data.frame(
+  Group = "All yards together",
+  Control = pool_cols$Control, Patty = pool_cols$Patty,
+  Test = c("Welch's t-test", "Student's t-test", "One-way ANOVA"),
+  Result = c(paste0("t = ", sprintf("%.2f", sev_welch$statistic), ", df = ", sprintf("%.1f", sev_welch$parameter)),
+             paste0("t = ", sprintf("%.2f", sev_stud$statistic), ", df = ", sev_stud$parameter),
+             paste0("F(", sev_aov$Df[1], ", ", sev_aov$Df[2], ") = ", sprintf("%.2f", sev_aov[["F value"]][1]))),
+  p = fpf(c(sev_welch$p.value, sev_stud$p.value, sev_aov[["Pr(>F)"]][1])))
+kable(rbind(ps_yard, ps_pool), align = "lrrllr",
+      col.names = c("Group", "Control mean", "Patty mean", "Test", "Statistic", "p"))
+```
+
+The severity of the symptomatic colonies was not reduced either (@fig-patty-sev, @tbl-patty-sev). The difference is not significant in `r ifelse(n_nosig == n_tested, paste0("any of the ", n_tested), paste0(n_nosig, " of the ", n_tested))` yards that could be tested (Student's t-test, p between `r fp(min(sev_yard$student_p, na.rm = TRUE))` and `r fp(max(sev_yard$student_p, na.rm = TRUE))`); the mean score of the colonies with patties was lower than in the controls only in `r and_list(sev_yard$Yard[sev_yard$meanP < sev_yard$meanC])`. In BC-1 there is only `r sev_yard$nC[sev_yard$Yard == "BC-1"]` symptomatic control colony, so no test is possible, and in BC-3 there are only `r sev_yard$nC[sev_yard$Yard == "BC-3"]`, so its test rests on very small groups. With all yards together the mean score was `r sprintf("%.2f", pool_sev$meanP)` with patties and `r sprintf("%.2f", pool_sev$meanC)` without patties (Welch's t-test `r ptxt(sev_welch$p.value)`). The one-way ANOVA is the same test as Student's t-test for two groups (F = `r sprintf("%.3f", sev_aov[["F value"]][1])` is the square of t = `r sprintf("%.3f", sev_stud$statistic)`, with the same p-value `r fp(sev_aov[["Pr(>F)"]][1])`), and it gives the same decision as Welch's test.
+
+```{r}
+#| label: consumption
+
+con.sick <- con %>% filter(EFB.incidence == 1)
+
+# Logistic regression of EFB presence and linear model of severity: yard x consumption
+fitC3      <- glm(EFB.incidence ~ Site.ID * Total.PP.consumed, family = binomial, data = con)
+fitC3_add  <- glm(EFB.incidence ~ Site.ID + Total.PP.consumed, family = binomial, data = con)
+fitC3_site <- glm(EFB.incidence ~ Site.ID, family = binomial, data = con)
+lrt_int  <- anova(fitC3_add, fitC3, test = "Chisq")        # does the slope differ among yards?
+lrt_cons <- anova(fitC3_site, fitC3_add, test = "Chisq")   # slope common to all yards
+fitC4      <- lm(EFB.intensity ~ Site.ID * Total.PP.consumed, data = con.sick)
+fitC4_add  <- lm(EFB.intensity ~ Site.ID + Total.PP.consumed, data = con.sick)
+fitC4_site <- lm(EFB.intensity ~ Site.ID, data = con.sick)
+lm_int  <- anova(fitC4_add, fitC4)
+lm_cons <- anova(fitC4_site, fitC4_add)
+
+cons_site <- con %>% group_by(Site.ID) %>%
+  summarise(n = n(), Mean = mean(Total.PP.consumed), SD = sd(Total.PP.consumed),
+            Median = median(Total.PP.consumed), Sick = sum(EFB.incidence), .groups = "drop")
+# correlation of consumption with EFB presence inside each yard
+cons_r <- con %>% group_by(Site.ID) %>%
+  summarise(r = cor(Total.PP.consumed, EFB.incidence), .groups = "drop")
+```
+
+```{r}
+#| label: fig-consumption
+#| fig-cap: "Patty consumption (percentage of the patty eaten) and EFB at TP3 in colonies that received patties. Left: presence of symptoms (0/1) with a logistic curve for each yard; the steep curve of BB AB-1 comes from the fact that most colonies of this yard ate almost all the patty. Right: severity of the symptomatic colonies; the dashed line is a straight line fitted to all of them, ignoring yard."
+#| fig-width: 9
+#| fig-height: 4
+
+con_long <- bind_rows(
+  con %>% transmute(Site.ID, Total.PP.consumed, y = EFB.incidence,
+                    Outcome = "EFB presence (1 = symptomatic)"),
+  con.sick %>% transmute(Site.ID, Total.PP.consumed, y = EFB.intensity,
+                         Outcome = "EFB severity (symptomatic colonies)"))
+ggplot(con_long, aes(x = Total.PP.consumed, y = y)) +
+  geom_point(aes(colour = Site.ID), size = 1.3, alpha = 0.6) +
+  geom_smooth(data = function(d) d[grepl("presence", d$Outcome), ], aes(colour = Site.ID),
+              method = "glm", method.args = list(family = "binomial"), se = FALSE, linewidth = 0.8) +
+  geom_smooth(data = function(d) d[grepl("severity", d$Outcome), ],
+              method = "lm", se = FALSE, colour = "black", linetype = "dashed", linewidth = 0.7) +
+  facet_wrap(~ Outcome, scales = "free_y") +
+  scale_colour_brewer(palette = "Dark2") +
+  labs(x = "Total patty consumed (%)", y = NULL, colour = "Yard")
+```
+
+```{r}
+#| label: tbl-consumption
+#| tbl-cap: "Does the amount of patty eaten change EFB? Colonies with patties at TP3 (sheet PP data TP3). Logistic regression of EFB presence (all colonies with patties) and linear model of severity (symptomatic colonies only), each with yard, consumption and their interaction. * = significant at 0.05."
+
+cons_tab <- data.frame(
+  Outcome = c("EFB presence (logistic regression)", "EFB presence (logistic regression)",
+              "Severity (linear model)", "Severity (linear model)"),
+  Question = c("Consumption, same slope in all yards (yard in the model)",
+               "Consumption x yard interaction: does the slope differ among yards?",
+               "Consumption, same slope in all yards (yard in the model)",
+               "Consumption x yard interaction: does the slope differ among yards?"),
+  Test = c("Likelihood-ratio chi-square", "Likelihood-ratio chi-square", "F test", "F test"),
+  Statistic = c(paste0(sprintf("%.1f", lrt_cons$Deviance[2]), " (df = ", lrt_cons$Df[2], ")"),
+                paste0(sprintf("%.1f", lrt_int$Deviance[2]), " (df = ", lrt_int$Df[2], ")"),
+                paste0(sprintf("%.2f", lm_cons$F[2]), " (df = ", lm_cons$Df[2], ", ", lm_cons$Res.Df[2], ")"),
+                paste0(sprintf("%.2f", lm_int$F[2]), " (df = ", lm_int$Df[2], ", ", lm_int$Res.Df[2], ")")),
+  p = fpf(c(lrt_cons[["Pr(>Chi)"]][2], lrt_int[["Pr(>Chi)"]][2], lm_cons[["Pr(>F)"]][2], lm_int[["Pr(>F)"]][2])))
+kable(cons_tab, align = "lllrr",
+      col.names = c("Outcome", "Question", "Test", "Statistic", "p"))
+```
+
+```{r}
+#| label: tbl-cons-site
+#| tbl-cap: "Patty consumption (percentage of the patty eaten) and number of sick colonies at TP3 by yard, colonies with patties (sheet PP data TP3)."
+
+kable(cons_site, digits = 1, align = "lrrrrrr",
+      col.names = c("Yard", "n", "Mean", "SD", "Median", "Sick colonies"))
+```
+
+The amount of patty eaten varied enormously among yards (mean from `r round(min(cons_site$Mean))`% in `r cons_site$Site.ID[which.min(cons_site$Mean)]` to `r round(max(cons_site$Mean))`% in `r cons_site$Site.ID[which.max(cons_site$Mean)]`; @tbl-cons-site), so consumption and EFB are confounded with yard. Colonies that were sick at TP3 ate on average `r sprintf("%.1f", mean(con$Total.PP.consumed[con$EFB.incidence == 1]))`% of the patty against `r sprintf("%.1f", mean(con$Total.PP.consumed[con$EFB.incidence == 0]))`% for healthy ones. When the yard is in the model, consumption is not significantly related to EFB presence (`r ptxt(lrt_cons[["Pr(>Chi)"]][2])`) or to severity (`r ptxt(lm_cons[["Pr(>F)"]][2])`) (@tbl-consumption, @fig-consumption). The only significant result is the interaction between yard and consumption for EFB presence (χ² = `r sprintf("%.1f", lrt_int$Deviance[2])`, df = `r lrt_int$Df[2]`, `r ptxt(lrt_int[["Pr(>Chi)"]][2])`): the relationship between consumption and EFB is not the same in all yards. The correlation between consumption and EFB presence inside each yard is positive in `r and_list(cons_r$Site.ID[cons_r$r > 0.1])`, negative in `r and_list(cons_r$Site.ID[cons_r$r < -0.1])` and close to zero in `r and_list(cons_r$Site.ID[abs(cons_r$r) <= 0.1])`. The interaction for severity is not significant (`r ptxt(lm_int[["Pr(>F)"]][2])`). Wald tests of single coefficients of the logistic model are not usable because the data of some yards are nearly separated (huge standard errors); this is why the likelihood-ratio test is reported.
+
+### 6.5 Part D: field symptoms and ddPCR (Hari) {#sec-results-ddpcr}
+
+```{r}
+#| label: ddpcr-detect
+
+d1 <- efb %>% filter(!is.na(EFB.incidence), !is.na(ddPCR.detect))
+tab1 <- table(Symptoms = d1$Symptoms,
+              Detected = factor(d1$ddPCR.detect, levels = 0:1, labels = c("Not detected", "Detected")))
+agg1 <- d1 %>% group_by(Symptoms, Time.point) %>%
+  summarise(n = n(), Detected = 100 * mean(ddPCR.detect), .groups = "drop")
+
+# Logistic mixed model, colony nested in yard (D1) and the same model with time point
+fit1  <- glmer(ddPCR.detect ~ EFB.incidence + (1 | Site.ID/Colony), family = binomial, data = d1)
+fit1b <- glmer(ddPCR.detect ~ EFB.incidence + Time.point + (1 | Site.ID/Colony),
+               family = binomial, data = d1)
+detect_row <- function(f) {
+  co <- summary(f)$coefficients["EFB.incidence", ]
+  ci <- exp(confint(f, parm = "EFB.incidence", method = "Wald"))
+  list(or = exp(co[["Estimate"]]), lo = ci[1], hi = ci[2], z = co[["z value"]],
+       p = co[["Pr(>|z|)"]], est = co[["Estimate"]])
+}
+dt1  <- detect_row(fit1)
+dt1b <- detect_row(fit1b)
+```
+
+```{r}
+#| label: tbl-detect-counts
+#| tbl-cap: "Field symptoms and ddPCR detection of M. plutonius in adult bees (all time points; colony-visits with both results)."
+
+tc <- data.frame(Symptoms = rownames(tab1),
+                 Not_detected = tab1[, "Not detected"], Detected = tab1[, "Detected"],
+                 Pct = round(100 * tab1[, "Detected"] / rowSums(tab1), 1))
+kable(tc, row.names = FALSE, align = "lrrr",
+      col.names = c("Field assessment", "ddPCR not detected", "ddPCR detected", "% detected"))
+```
+
+```{r}
+#| label: fig-detect
+#| fig-cap: "Percentage of colony-visits in which M. plutonius was detected by ddPCR, by field symptoms and time point. The number above each bar is the number of colony-visits."
+#| fig-height: 3.6
+
+ggplot(agg1, aes(x = Time.point, y = Detected, fill = Symptoms)) +
+  geom_col(position = position_dodge(0.9), colour = "black") +
+  geom_text(aes(label = n), position = position_dodge(0.9), vjust = -0.4, size = 3) +
+  scale_fill_manual(values = c("#fff7bc", "#fe9929")) +
+  scale_y_continuous(limits = c(0, 105)) +
+  labs(x = "Time point", y = "Colonies with M. plutonius detected (%)", fill = NULL)
+```
+
+```{r}
+#| label: tbl-detect-model
+#| tbl-cap: "Do colonies with symptoms test positive more often? Logistic mixed models with colony nested in yard (random effects). Odds ratio of ddPCR detection in symptomatic versus asymptomatic colonies with its Wald 95% confidence interval. * = significant at 0.05."
+
+det_tab <- data.frame(
+  Model = c("Detection ~ symptoms", "Detection ~ symptoms + time point"),
+  OR = sapply(list(dt1, dt1b), function(d) sprintf("%.1f (%.1f to %.1f)", d$or, d$lo, d$hi)),
+  z = sapply(list(dt1, dt1b), function(d) sprintf("%.2f", d$z)),
+  p = fpf(c(dt1$p, dt1b$p)))
+kable(det_tab, align = "lrrr", col.names = c("Model", "Odds ratio (95% CI)", "z", "p"))
+```
+
+Of the `r sum(tab1["Symptomatic", ])` colony-visits with field symptoms, `r round(100 * tab1["Symptomatic", "Detected"] / sum(tab1["Symptomatic", ]))`% were ddPCR-positive, against `r round(100 * tab1["Asymptomatic", "Detected"] / sum(tab1["Asymptomatic", ]))`% of the `r sum(tab1["Asymptomatic", ])` colony-visits without symptoms (@tbl-detect-counts, @fig-detect). Detection was also frequent in colonies without symptoms (`r round(agg1$Detected[agg1$Symptoms == "Asymptomatic" & agg1$Time.point == "TP1"])`%, `r round(agg1$Detected[agg1$Symptoms == "Asymptomatic" & agg1$Time.point == "TP2"])`% and `r round(agg1$Detected[agg1$Symptoms == "Asymptomatic" & agg1$Time.point == "TP3"])`% at TP1, TP2 and TP3), and it was highest at TP3 in both groups (symptomatic colonies: `r round(agg1$Detected[agg1$Symptoms == "Symptomatic" & agg1$Time.point == "TP1"])`%, `r round(agg1$Detected[agg1$Symptoms == "Symptomatic" & agg1$Time.point == "TP2"])`% and `r round(agg1$Detected[agg1$Symptoms == "Symptomatic" & agg1$Time.point == "TP3"])`%, based on only `r agg1$n[agg1$Symptoms == "Symptomatic" & agg1$Time.point == "TP1"]` and `r agg1$n[agg1$Symptoms == "Symptomatic" & agg1$Time.point == "TP2"]` colony-visits at TP1 and TP2). In the mixed logistic model the odds of detecting the bacterium were `r sprintf("%.1f", dt1$or)` times higher in symptomatic colonies (95% CI `r sprintf("%.1f", dt1$lo)` to `r sprintf("%.1f", dt1$hi)`; z = `r sprintf("%.2f", dt1$z)`, `r ptxt(dt1$p)`; @tbl-detect-model). When time point is added to the model, the odds ratio of the symptoms falls to `r sprintf("%.1f", dt1b$or)` (`r ptxt(dt1b$p)`), because detection is also much more frequent at TP3.
+
+```{r}
+#| label: ddpcr-load
+
+# Load: TP3 colonies with ddPCR-positive samples and a severity score
+tp3d <- efb %>% filter(Time.point == "TP3", !is.na(EFB.score), !is.na(log10.ratio))
+tp3s <- tp3d %>% filter(EFB.score > 0)                   # symptomatic colonies only
+
+fit2  <- lmer(log10.ratio ~ EFB.score + (1 | Site.ID), data = tp3d)
+fit2b <- lmer(log10.ratio ~ EFB.score + (1 | Site.ID), data = tp3s)
+co2  <- summary(fit2)$coefficients["EFB.score", ]
+co2b <- summary(fit2b)$coefficients["EFB.score", ]
+spear <- suppressWarnings(cor.test(tp3d$EFB.score, tp3d$log10.ratio, method = "spearman", exact = FALSE))
+
+# Extra: does the bacterial load at TP2 predict the severity at TP3?
+tp2 <- efb %>% filter(Time.point == "TP2", !is.na(log10.ratio)) %>%
+  select(Colony, Site.ID, log10.ratio.TP2 = log10.ratio)
+tp3sc <- efb %>% filter(Time.point == "TP3", !is.na(EFB.score)) %>% select(Colony, EFB.score)
+tp2tp3 <- inner_join(tp2, tp3sc, by = "Colony")
+fit2c <- lmer(EFB.score ~ log10.ratio.TP2 + (1 | Site.ID), data = tp2tp3)
+co2c <- summary(fit2c)$coefficients["log10.ratio.TP2", ]
+```
+
+```{r}
+#| label: fig-load
+#| fig-cap: "Bacterial load (log10 of the ddPCR ratio) against EFB severity score at TP3, in colonies where M. plutonius was detected. The line is a linear regression with its 95% confidence band."
+#| fig-height: 3.8
+
+ggplot(tp3d, aes(x = EFB.score, y = log10.ratio)) +
+  geom_point(size = 1.8, alpha = 0.6) +
+  geom_smooth(method = "lm", colour = "#B2182B", fill = "#B2182B", alpha = 0.15) +
+  labs(x = "EFB severity in the field (average frame score)",
+       y = "log10 (ddPCR ratio M. plutonius / actin)")
+```
+
+```{r}
+#| label: tbl-load-tests
+#| tbl-cap: "Does a more severe EFB go with a higher bacterial load? TP3, colonies with ddPCR-positive samples. Response: log10 of the ddPCR ratio. Linear mixed models have yard as random effect; the slope is per unit of severity score. * = significant at 0.05."
+
+lt <- data.frame(
+  Analysis = c("Load ~ severity, all positive colonies: linear mixed model",
+               "Load ~ severity, all positive colonies: Spearman correlation",
+               "Load ~ severity, symptomatic colonies only: linear mixed model",
+               "Extra: severity at TP3 ~ load at TP2: linear mixed model"),
+  n = c(nrow(tp3d), nrow(tp3d), nrow(tp3s), nrow(tp2tp3)),
+  Estimate = c(paste0(sprintf("%.2f", co2[["Estimate"]]), " (SE ", sprintf("%.2f", co2[["Std. Error"]]), ")"),
+               paste0("rho = ", sprintf("%.2f", spear$estimate)),
+               paste0(sprintf("%.2f", co2b[["Estimate"]]), " (SE ", sprintf("%.2f", co2b[["Std. Error"]]), ")"),
+               paste0(sprintf("%.2f", co2c[["Estimate"]]), " (SE ", sprintf("%.2f", co2c[["Std. Error"]]), ")")),
+  Statistic = c(paste0("t = ", sprintf("%.2f", co2[["t value"]])), "-",
+                paste0("t = ", sprintf("%.2f", co2b[["t value"]])),
+                paste0("t = ", sprintf("%.2f", co2c[["t value"]]))),
+  p = fpf(c(co2[["Pr(>|t|)"]], spear$p.value, co2b[["Pr(>|t|)"]], co2c[["Pr(>|t|)"]])))
+kable(lt, align = "lrrrr", col.names = c("Analysis", "n", "Estimate", "Statistic", "p"))
+```
+
+Among the `r nrow(tp3d)` TP3 colonies with ddPCR-positive samples and a severity score, the bacterial load increases with the severity score (@fig-load). The mixed model estimates an increase of `r sprintf("%.2f", co2[["Estimate"]])` log10 units (a factor of `r round(10^co2[["Estimate"]], 1)`) per score unit (`r ptxt(co2[["Pr(>|t|)"]])`), and Spearman's correlation, which does not assume a straight line, agrees (rho = `r sprintf("%.2f", spear$estimate)`, `r ptxt(spear$p.value)`; @tbl-load-tests). The result does not depend on the zeros of the score: restricted to the `r nrow(tp3s)` symptomatic colonies, the relationship is weaker but still significant (slope `r sprintf("%.2f", co2b[["Estimate"]])`, `r ptxt(co2b[["Pr(>|t|)"]])`). As an extra, the bacterial load at TP2 is also associated with the severity at TP3 (slope `r sprintf("%.2f", co2c[["Estimate"]])` score units per log10 unit, `r ptxt(co2c[["Pr(>|t|)"]])`, n = `r nrow(tp2tp3)`), but the residuals of this model do not pass the checks (@tbl-dharma), so it should not be interpreted.
+
+```{r}
+#| label: tbl-sensitivity
+#| tbl-cap: "Sensitivity of the two main models of part D to two choices: the base of the logarithm and the grouping used as random effect (yard, with six levels, or town, with four levels)."
+
+tp3d$log2.ratio <- log2(tp3d$EFB.ratio.ddPCR)
+sens_d2 <- bind_rows(lapply(list(c("log10.ratio", "Site.ID"), c("log2.ratio", "Site.ID"), c("log2.ratio", "Site")),
+  function(s) {
+    f  <- lmer(as.formula(paste(s[1], "~ EFB.score + (1 |", s[2], ")")), data = tp3d)
+    co <- summary(f)$coefficients["EFB.score", ]
+    data.frame(Model = "Severity -> log ratio (TP3)",
+               Transformation = ifelse(s[1] == "log10.ratio", "log10", "log2"),
+               Random = ifelse(s[2] == "Site.ID", "yard (6 levels)", "town (4 levels)"),
+               Estimate = co[["Estimate"]], Stat = co[["t value"]], p = co[["Pr(>|t|)"]])
+  }))
+sens_d1 <- bind_rows(lapply(c("Site.ID", "Site"), function(r) {
+  f  <- glmer(as.formula(paste("ddPCR.detect ~ EFB.incidence + (1 |", r, "/Colony)")),
+              family = binomial, data = d1)
+  co <- summary(f)$coefficients["EFB.incidence", ]
+  data.frame(Model = "Symptoms -> detection (all)", Transformation = "binary",
+             Random = ifelse(r == "Site.ID", "yard (6 levels)", "town (4 levels)"),
+             Estimate = co[["Estimate"]], Stat = co[["z value"]], p = co[["Pr(>|z|)"]])
+}))
+sens <- bind_rows(sens_d1, sens_d2)
+sens_show <- data.frame(sens$Model, sens$Transformation, sens$Random,
+                        sprintf("%.2f", sens$Estimate), sprintf("%.2f", sens$Stat), fp(sens$p))
+kable(sens_show, align = "lllrrr",
+      col.names = c("Model", "Scale of the response", "Random effect", "Estimate", "z or t", "p"))
+```
+
+The estimates depend on two choices that do not change the biological answer but change the numbers (@tbl-sensitivity): the slope of the severity model is `r sprintf("%.2f", sens$Estimate[sens$Transformation == "log10"])` per score unit on the log10 scale and `r sprintf("%.2f", sens$Estimate[sens$Transformation == "log2" & sens$Random == "yard (6 levels)"])` on the log2 scale (a factor of log2(10) = 3.32), and changing the random effect from yard to town changes the estimate, the standard error and the p-value (for the severity model from `r fp(sens$p[sens$Transformation == "log2" & sens$Random == "yard (6 levels)"])` to `r fp(sens$p[sens$Transformation == "log2" & sens$Random == "town (4 levels)"])`; for the detection model the odds ratio changes from `r sprintf("%.1f", exp(sens$Estimate[sens$Model == "Symptoms -> detection (all)" & sens$Random == "yard (6 levels)"]))` to `r sprintf("%.1f", exp(sens$Estimate[sens$Model == "Symptoms -> detection (all)" & sens$Random == "town (4 levels)"]))`).
+
+```{r}
+#| label: dharma
+
+set.seed(2026)                       # DHARMa simulates new data: fixed seed = same result
+
+# Models of parts B and C that are checked in D3 (as written in the D script)
+BB <- efb %>% filter(Forage == "BB", !is.na(EFB.incidence))
+BB$Time.num <- as.numeric(BB$Time.point)
+fitB  <- glmer(EFB.incidence ~ Time.num + (1 | Site.ID/Colony), family = binomial, data = BB)
+fitC1 <- glmer(EFB.incidence ~ PP + (1 | Site.ID), family = binomial, data = tp3)
+fitC2 <- lmer(EFB.score ~ PP + (1 | Site.ID), data = sick)
+
+dharma_sims <- list()
+chk <- function(fit, name) {
+  res <- simulateResiduals(fittedModel = fit, n = 250, plot = FALSE)
+  dharma_sims[[name]] <<- res
+  data.frame(Model = name,
+             Uniformity_p = testUniformity(res, plot = FALSE)$p.value,
+             Dispersion_p = testDispersion(res, plot = FALSE)$p.value,
+             Outliers_p   = testOutliers(res, plot = FALSE)$p.value)
+}
+rel <- bind_rows(
+  chk(fit1,  "D1 detection ~ symptoms"),
+  chk(fit1b, "D1 detection ~ symptoms + time"),
+  chk(fit2,  "D2 log10 ratio ~ severity"),
+  chk(fit2b, "D2 symptomatic colonies only"),
+  chk(fit2c, "D2 TP2 bacteria -> TP3 severity"),
+  chk(fitB,  "B EFB ~ time (blueberry yards)"),
+  chk(fitC1, "C EFB ~ patty"),
+  chk(fitC2, "C severity ~ patty"),
+  chk(fitC3, "C EFB ~ yard x consumption"),
+  chk(fitC4, "C severity ~ yard x consumption"))
+rel$Result <- ifelse(rel$Uniformity_p < 0.05 | rel$Dispersion_p < 0.05 | rel$Outliers_p < 0.05,
+                     "check", "OK")
+rel$Formula <- c("ddPCR.detect ~ EFB.incidence",
+                 "ddPCR.detect ~ EFB.incidence + Time.point",
+                 "log10.ratio ~ EFB.score", "log10.ratio ~ EFB.score",
+                 "EFB.score ~ log10.ratio.TP2",
+                 "EFB.incidence ~ Time.num",
+                 "EFB.incidence ~ PP", "EFB.score ~ PP",
+                 "EFB.incidence ~ Site.ID * Total.PP.consumed",
+                 "EFB.intensity ~ Site.ID * Total.PP.consumed")
+rel$Random <- c("colony in yard", "colony in yard", "yard", "yard", "yard",
+                "colony in yard", "yard", "yard", "none (GLM)", "none (linear model)")
+```
+
+```{r}
+#| label: tbl-dharma
+#| tbl-cap: "Reliability of the models of parts B, C and D: residual checks by simulation (DHARMa, 250 simulations). p < 0.05 in a test means that the model does not describe the data well. For 0/1 responses the dispersion test is not informative."
+
+kable(data.frame(rel$Model, rel$Formula, rel$Random, fp(rel$Uniformity_p), fp(rel$Dispersion_p),
+                 fp(rel$Outliers_p), rel$Result),
+      align = "lllrrrl",
+      col.names = c("Model", "Formula", "Random effect", "Uniformity p", "Dispersion p",
+                    "Outliers p", "Result"))
+```
+
+```{r}
+#| label: fig-qq
+#| fig-cap: "Residual check of the two models of part D. Simulated (scaled) residuals sorted against the uniform distribution expected if the model is correct; points on the diagonal mean a good fit."
+#| fig-width: 8
+#| fig-height: 3.8
+
+qq <- bind_rows(lapply(c("D1 detection ~ symptoms", "D2 log10 ratio ~ severity"), function(nm) {
+  r <- residuals(dharma_sims[[nm]])
+  data.frame(Model = nm, expected = ppoints(length(r)), observed = sort(r))
+}))
+ggplot(qq, aes(x = expected, y = observed)) +
+  geom_abline(slope = 1, intercept = 0, colour = "red") +
+  geom_point(size = 1, alpha = 0.6) +
+  facet_wrap(~ Model) +
+  labs(x = "Expected (uniform)", y = "Observed scaled residuals")
+```
+
+`r sum(rel$Result == "OK")` of the `r nrow(rel)` models pass the residual checks (@tbl-dharma, @fig-qq). The exception is the extra model that predicts the severity at TP3 from the bacterial load at TP2, whose residuals are not uniform (uniformity `r ptxt(rel$Uniformity_p[rel$Model == "D2 TP2 bacteria -> TP3 severity"])`), so its result should not be interpreted (as said above). The main models of part D (detection and load) and the models of parts B and C behave well.
+
+### 6.6 Progress and status {#sec-results-status}
+
+| Block | Owner | Content | Status |
+|------------------|------------------|------------------|------------------|
+| Part A | Mansi | Data cleaning, description of the columns, *Varroa*: Mann–Whitney with Bonferroni, charts | Done ([Section 6.1](#sec-results-cleaning) and [Section 6.2](#sec-results-varroa)) |
+| Part B | Naima | EFB over time (McNemar–Bowker), yards at TP3 (Fisher), extra chi-square | Done ([Section 6.3](#sec-results-time)) |
+| Part C | Thao | Patties: Fisher, t-tests, ANOVA, consumption models and plots | Done ([Section 6.4](#sec-results-patties)) |
+| Part D | Hari | Symptoms versus ddPCR, log10 scale, DHARMa checks of all models | Done ([Section 6.5](#sec-results-ddpcr)) |
+| Part 2, rows A and B | Thao, Hari | Basic parametric, basic non-parametric and EFB-article advanced analyses compared on the same questions | **In progress** (the non-parametric tests of rows A and B are already in Part 1) |
+| Part 2, rows C and D | Naima, Mansi | Model of the AFB article applied to the EFB data (bacterial load and symptoms; adult bees and brood) | **In progress** |
+| Project folder | all | `.Rproj`, `readme.md`, `data` folder | To be completed before submission |
+
+: Status of the work.
+
+## 7. Discussion
+
+The discussion follows the objectives of [Section 4](#sec-objectives). It is preliminary: Part 1 is finished, whereas the comparison of the four families of technique and the application of the AFB model (objectives O2 and O3) are in progress, so for them we discuss what the first results show and what we expect.
+
+### 7.1 O1: do our analyses reproduce the published EFB results? {#sec-disc-o1}
+
+```{r}
+#| label: tbl-reproduce
+#| tbl-cap: "Comparison of our results with the numbers published by Gregoris et al. (2026) for the analyses of Part 1. Match = the published value is obtained from the raw data with the number of digits given in the article."
+
+s_get <- function(model, trans, random) sens[sens$Model == model & sens$Transformation == trans & sens$Random == random, ]
+s_town <- s_get("Symptoms -> detection (all)", "binary", "town (4 levels)")
+s_yard <- s_get("Symptoms -> detection (all)", "binary", "yard (6 levels)")
+l_town <- s_get("Severity -> log ratio (TP3)", "log2", "town (4 levels)")
+l_yard <- s_get("Severity -> log ratio (TP3)", "log10", "yard (6 levels)")
+rng <- function(x) paste0(round(min(x)), "-", round(max(x)), "%")
+pct <- function(tab, y) round(100 * tab[y, "1"] / sum(tab[y, ]))
+
+repro <- data.frame(
+  Result = c("EFB prevalence at the start (TP1), range among groups",
+             "EFB prevalence three weeks after pollination (TP3), range",
+             "Groups with a significant increase over time (McNemar-Bowker, Bonferroni)",
+             "AB-1 at TP3, blueberry vs non-blueberry yard (Fisher)",
+             "Four blueberry yards at TP3 (Fisher)",
+             "Varroa at TP2: average infestation of BC-3, AB-2 and BC-2",
+             "Patties and EFB prevalence, each yard (Fisher)",
+             "Patties and severity, each yard (Student's t-test)",
+             "Patty consumption x yard interaction, EFB presence (GLM)",
+             "Field symptoms and ddPCR detection (mixed logistic regression)",
+             "Severity and bacterial load (linear mixed model)"),
+  Published = c("0-17%", "12-57%", "4 of 6 (both AB-1 yards and two of the other four)",
+                "49% vs 25%; N = 83, p = 0.040",
+                "N = 108, p = 0.0011",
+                "7.6%, 2.3% and 1.4%; BC-2 statistically similar to AB-2",
+                "p > 0.19 in all yards",
+                "p > 0.12 in all comparisons assessed (BC-1 and BC-3 were not assessed)",
+                "chi-square = 14.9, df = 5, n = 92, p = 0.011",
+                "estimate = 2.4, z = 6.1, p = 1.4e-9",
+                "estimate = 2.2, t = 5.8, p = 6.4e-8"),
+  Ours = c(rng(prev$Prev[prev$TP == "TP1"]),
+           rng(prev$Prev[prev$TP == "TP3"]),
+           paste0(sum(sig_chi), " of 6 (", and_list(names(sig_chi)[sig_chi]), ")"),
+           paste0(pct(tab_ab1, "BB AB-1"), "% vs ", pct(tab_ab1, "nonBB AB-1"), "%; N = ",
+                  sum(tab_ab1), ", p = ", fp(tp3_yards$fisher_p[1])),
+           paste0("N = ", sum(tab4), ", p = ", fp(tp3_yards$fisher_p[2])),
+           paste0(sprintf("%.1f", mean_tp["BC-3", "TP2"]), "%, ", sprintf("%.1f", mean_tp["AB-2", "TP2"]),
+                  "% and ", sprintf("%.1f", mean_tp["BC-2", "TP2"]), "%; BC-2 vs AB-2 adjusted p = ",
+                  fp(pv2$p_adj[pv2$Pair == "BC-2 vs AB-2"])),
+           paste0("Fisher p from ", fp(min(patty_yard$fisher_p)), " to ", fp(max(patty_yard$fisher_p))),
+           paste0("Student p from ", fp(min(sev_yard$student_p, na.rm = TRUE)), " to ",
+                  fp(max(sev_yard$student_p, na.rm = TRUE)), " (BC-3 tested with ",
+                  sev_yard$nC[sev_yard$Yard == "BC-3"], " control colonies)"),
+           paste0("chi-square = ", sprintf("%.1f", lrt_int$Deviance[2]), ", df = ", lrt_int$Df[2],
+                  ", n = ", nrow(con), ", p = ", fp(lrt_int[["Pr(>Chi)"]][2])),
+           paste0("town: ", sprintf("%.1f", s_town$Estimate), ", z = ", sprintf("%.1f", s_town$Stat),
+                  ", p = ", fp(s_town$p), "; yard: ", sprintf("%.1f", s_yard$Estimate), ", z = ",
+                  sprintf("%.1f", s_yard$Stat), ", p = ", fp(s_yard$p), "; yard with time point: ",
+                  sprintf("%.1f", dt1b$est), ", z = ", sprintf("%.1f", dt1b$z)),
+           paste0("log2 + town: ", sprintf("%.1f", l_town$Estimate), ", t = ", sprintf("%.1f", l_town$Stat),
+                  ", p = ", fp(l_town$p), "; log10 + yard: ", sprintf("%.2f", l_yard$Estimate), ", t = ",
+                  sprintf("%.1f", l_yard$Stat), ", p = ", fp(l_yard$p))),
+  Match = c("Yes", "Yes", "Yes", "Yes", "NO", "Yes", "Yes", "Yes", "Yes",
+            "Only without time point in the model",
+            "Only with log2 and town as random effect"))
+n_yes  <- sum(grepl("^Yes", repro$Match))      # reproduced directly
+n_cond <- sum(grepl("^Only", repro$Match))     # reproduced only with a different analysis
+n_no   <- sum(repro$Match == "NO")             # not reproduced
+kable(repro, align = "llll",
+      col.names = c("Result", "Published", "Ours (raw data)", "Match"))
+```
+
+Of the `r nrow(repro)` published results that Part 1 can check, `r n_yes` are reproduced from the raw data, `r n_cond` are reproduced only with an analysis that differs from the one described in the article, and `r n_no` is not reproduced (@tbl-reproduce). The result that is not reproduced is the global Fisher test among the four blueberry-only yards. The sample size (N = 108), the range of prevalence (12–57%) and the conclusion (the yards differ) agree, but our p-value is `r fp(tp3_yards$fisher_p[2])` and not 0.0011. The chi-square test gives almost the same value (`r fp(tp3_yards$chi_p[2])`), so the difference does not come from the choice between these two tests. The article gives the pairwise contrasts of the four yards in its Table S3 (Gregoris et al. 2026), which we have not consulted yet; this is one of our next steps ([Section 8.2](#sec-next)).
+
+Two details of the published methods do not correspond to the published numbers. (i) The logistic mixed model of symptoms and ddPCR detection is described with time point as a fixed factor and colony nested in field, but the published estimate and z (2.4 and 6.1) are obtained without time point (estimate `r sprintf("%.1f", s_yard$Estimate)` and z = `r sprintf("%.1f", s_yard$Stat)`; the p-value is `r fp(s_yard$p)` with the yard and `r fp(s_town$p)` with the town as random effect, against 1.4e-9 in the article); with time point the estimate is `r sprintf("%.1f", dt1b$est)` (z = `r sprintf("%.1f", dt1b$z)`; see [Section 6.5](#sec-results-ddpcr)). (ii) The linear mixed model of severity and bacterial load is described with the base-10 logarithm of the ratio and the field (six levels) as random effect, but the published estimate, t and p are obtained with the base-2 logarithm and the town (four levels) as random effect (@tbl-sensitivity). Neither detail changes the biological conclusion, but they show how much the numbers depend on small choices of the analysis, which is the question of this project.
+
+The biological conclusions of the article are confirmed by our analysis: EFB increased after pollination in most yards, it was more frequent in the blueberry than in the non-blueberry yard of beekeeper AB-1, patties had no effect on prevalence or severity, and colonies with field symptoms were much more often positive in the laboratory test. The conclusions on patties and on the laboratory test did not change with any of the analyses we did; the blueberry effect is less secure, because it rests on one pair of yards (see [Section 7.4](#sec-disc-o4)).
+
+The roles file also asks why the article used Fisher's exact test for the comparisons among yards. Our extra chi-square test gives the same decision at TP3, where its condition (all expected counts at least 5; Cochran 1954) is met (smallest expected counts `r round(tp3_yards$minexp[1], 1)` and `r round(tp3_yards$minexp[2], 1)`), but not at TP1: the smallest expected count is `r round(tp3_yards$minexp[3], 1)`, with `r sum(tab4_tp1[, "1"])` sick colonies among `r sum(tab4_tp1)`, so its p-value cannot be trusted. Fisher's exact test calculates the exact probability and has no minimum expected count. With few events and small groups, an exact test is the safer default, and it can be used in the same way for all the comparisons (Fisher 1922).
+
+### 7.2 O2: what do the techniques show so far? {#sec-disc-o2}
+
+Part 1 was designed to reproduce the article and not to compare techniques, but the "extra" tests of the roles file already give three comparisons of two techniques on the same question.
+
+- **Chi-square against Fisher (part B).** At TP3 both tests lead to the same decision in the three comparisons made (AB-1: p = `r fp(tp3_yards$chi_p[1])` and `r fp(tp3_yards$fisher_p[1])`; four yards: `r fp(tp3_yards$chi_p[2])` and `r fp(tp3_yards$fisher_p[2])`; BC-1 versus BC-2, adjusted: `r fp(pw_fisher$chi_adj[1])` and `r fp(pw_fisher$fisher_adj[1])`). The difference is validity and not decision: at TP1 the chi-square test is not valid (smallest expected count `r round(tp3_yards$minexp[3], 1)`); both tests give a borderline, non-significant result (chi-square `r ptxt(tp3_yards$chi_p[3])`, Fisher `r ptxt(tp3_yards$fisher_p[3])`), and only the Fisher p-value can be trusted.
+- **Student's t-test, Welch's t-test and ANOVA (part C).** The one-way ANOVA is the same test as Student's t-test for two groups (F = t²), and Welch's test gives almost the same p-value (`r sprintf("%.4f", sev_welch$p.value)` and `r sprintf("%.4f", sev_stud$p.value)`), because the two groups have similar variances (SD `r sprintf("%.2f", pool_sev$sdC)` and `r sprintf("%.2f", pool_sev$sdP)`) and similar sizes (n = `r pool_sev$nC` and `r pool_sev$nP`). The tests would differ more if the variances and the sizes of the groups were very different, and then Welch's version is the safer default (Welch 1947; Ruxton 2006).
+- **Spearman's correlation against the linear mixed model (part D).** Both show that the bacterial load increases with the severity (rho = `r sprintf("%.2f", spear$estimate)`, `r ptxt(spear$p.value)`; slope `r sprintf("%.2f", co2[["Estimate"]])` log10 units per score unit, `r ptxt(co2[["Pr(>|t|)"]])`). The p-values differ by about two orders of magnitude (`r fp(spear$p.value)` and `r fp(co2[["Pr(>|t|)"]])`) but the decision is the same. The two do not answer exactly the same question: Spearman's coefficient measures a monotonic association, whereas the mixed model estimates the size of the effect and takes the yard into account.
+- **Rank test for *Varroa* (part A).** The infestation is strongly skewed (`r round(100 * mean(varroa$Mite.percent == 0))`% of the samples without mites and a maximum of `r max(varroa$Mite.percent)` mites per 100 bees), which is the reason for using a rank test and not a comparison of means. The comparison with ANOVA or t-tests on the same data is the first task of Part 2 (row A).
+
+**What we expect in Part 2 (hypothesis H7; not yet tested).** (i) Where the data are skewed or contain many zeros (*Varroa*, ddPCR), rank tests and models on the log scale should be safer than comparisons of means. (ii) Where some time points have no sick colony (EFB over time in several yards), the article reports that mixed logistic models fit badly (Gregoris et al. 2026), probably because the maximum-likelihood estimate does not exist when all observations of a group are zero (Albert and Anderson 1984); McNemar–Bowker does not have this problem, and row A of Part 2 will show what happens. (iii) Where the repeated visits of a colony are treated as independent observations (a chi-square test of symptoms against detection with all time points, for example), the p-value should be smaller than in the mixed model, which takes the repetition into account. (iv) With only six yards, the models with a random effect for yard will be uncertain, in the frequentist as in the Bayesian version.
+
+### 7.3 O3: the model of the AFB article applied to the EFB data {#sec-disc-o3}
+
+This objective is in progress, so we can only discuss what we expect and which decisions are still open. In the AFB article all variables were continuous counts and the analysis was similar to a multiple regression (Stephan et al. 2020). The EFB data differ in four ways. (i) EFB presence is binary (0/1) and rare at TP1 and TP2, so a model written for continuous variables (like a multiple regression) is not appropriate and a logistic (Bernoulli) version of the model would be needed. (ii) `r round(100 * mean(efb$EFB.ratio.ddPCR == 0, na.rm = TRUE))`% of the ddPCR ratios are exactly zero, so the load has to be analysed on the log scale for the positive colonies or with a model for the zeros. (iii) The severity score exists only at TP3 and the population data only at TP1 and TP2, so the four variables are never measured together at all time points (@tbl-mapping). (iv) There are only six yards, so the variation between yards is estimated with little information (Bolker et al. 2009), and in a Bayesian model the prior will have more influence on it. A direct comparison of "p-value against credible interval" needs a clear rule, for example whether the 89% or the 97% credible interval of an effect includes zero, or the probability that the effect is larger than zero, which the AFB authors report (Stephan et al. 2020). We will discuss this point with the teacher ([Section 8.2](#sec-next)).
+
+### 7.4 O4: how reliable are the conclusions? {#sec-disc-o4}
+
+- **Design.** There are six yards, only one is not a blueberry yard, and yard and beekeeper are confounded. After TP2 the colonies were moved to post-pollination yards, where TP3 was assessed (Gregoris et al. 2026), so the comparisons among yards at TP3 mix the effect of the pollination yard, of the post-pollination yard and of the beekeeper. The 49% against 25% prevalence in the two yards of beekeeper AB-1 is a comparison of one pair of yards, and no technique can separate a blueberry effect from a yard effect with this design; the authors say the same (Gregoris et al. 2026).
+- **Random effects with few levels.** The random effect has six levels (yards) or four (towns). With so few levels the variance between groups is estimated with little information (Bolker et al. 2009), and this is probably why the numbers change when yard is replaced by town (@tbl-sensitivity): the p-value of the severity model goes from `r fp(sens$p[sens$Transformation == "log2" & sens$Random == "yard (6 levels)"])` to `r fp(sens$p[sens$Transformation == "log2" & sens$Random == "town (4 levels)"])`.
+- **Model assumptions.** The residual checks with DHARMa (Hartig 2022) show no problem in `r sum(rel$Result == "OK")` of the `r nrow(rel)` models; the only model that fails is the extra model that predicts the severity at TP3 from the bacterial load at TP2 (@tbl-dharma). For binary responses the dispersion test is not informative, because the variance is fixed by the mean.
+- **Multiple testing.** The Bonferroni correction (Dunn 1961) was applied everywhere. It is simple but conservative: BC-2 versus BC-3 has an unadjusted Fisher p-value of `r fp(pw_fisher$fisher_p[pw_fisher$Pair == "BC-2 vs BC-3"])` that is no longer significant after the correction (`r fp(pw_fisher$fisher_adj[pw_fisher$Pair == "BC-2 vs BC-3"])`), and with 15 *Varroa* comparisons per visit only strong differences remain significant.
+- **Data.** Symptoms are missing for `r sum(is.na(efb$EFB.incidence))` colony-visits, the two sheets with patty consumption disagree for `r sum(con_diff > 0.05, na.rm = TRUE)` colonies, the severity score is only measured at TP3, and the *Varroa* sheet is unbalanced between visits in the two yards of AB-1. In the patty comparisons by yard, several groups have very few symptomatic colonies (BC-1 has `r sev_yard$nC[sev_yard$Yard == "BC-1"]` symptomatic control colony and BC-3 has `r sev_yard$nC[sev_yard$Yard == "BC-3"]`; the article did not test these two yards), so a non-significant result means "not enough information" as much as "no effect".
+- **Our work.** This version contains Part 1 only, with one data set from one article; we cannot say how general the conclusions are. The red line of the *Varroa* chart (1 mite per 100 bees) is the spring economic threshold used in the article (Currie 2008, as cited by Gregoris et al. 2026); at TP2 the mean infestation was above it in `r and_list(rownames(mean_tp)[mean_tp[, "TP2"] > 1])`.
+
+## 8. Conclusions
+
+### 8.1 Conclusions so far
+
+1.  **Part 1 is finished.** The four R scripts of the group were merged into one document that starts from the raw Excel file and can be rendered from the project folder, and every number was recomputed. One error of the original scripts was found and corrected: the Mann–Whitney test of *Varroa* at TP2 used the yard labels of TP1 ([Section 6.2](#sec-results-varroa)).
+2.  We reproduced `r n_yes + n_cond` of the `r nrow(repro)` published results that Part 1 can check (`r n_cond` of them only after changing a detail of the analysis); one p-value (the global Fisher test among the four blueberry-only yards, `r fp(tp3_yards$fisher_p[2])` against 0.0011) is not reproduced.
+3.  The infestation with *Varroa* is strongly skewed (`r round(100 * mean(varroa$Mite.percent == 0))`% of the samples without mites); yard BC-3 is much more infested than the others (mean `r sprintf("%.1f", mean_tp["BC-3", "TP2"])` mites per 100 bees at TP2), and `r sum(pv1$p_adj < 0.05)` (TP1) and `r sum(pv2$p_adj < 0.05)` (TP2) of the 15 pairs of yards differ significantly after correction.
+4.  EFB increased significantly after pollination in `r sum(sig_chi)` of the 6 yards, and prevalence at TP3 differed among yards (from `r round(min(prev$Prev[prev$TP == "TP3"]))`% to `r round(max(prev$Prev[prev$TP == "TP3"]))`%). The difference between the blueberry and the non-blueberry yard of beekeeper AB-1 is significant, but it is a single pair of yards and cannot be attributed to blueberries.
+5.  Protein patties did not change EFB prevalence or severity in any yard. The only significant result of this block is that the relation between the amount of patty eaten and EFB is not the same in all yards.
+6.  Colonies with field symptoms were much more often positive in the laboratory test (`r round(100 * tab1["Symptomatic", "Detected"] / sum(tab1["Symptomatic", ]))`% against `r round(100 * tab1["Asymptomatic", "Detected"] / sum(tab1["Asymptomatic", ]))`%; odds ratio `r sprintf("%.1f", dt1$or)`, 95% CI `r sprintf("%.1f", dt1$lo)` to `r sprintf("%.1f", dt1$hi)`), the bacterial load increases with severity, and `r sum(rel$Result == "OK")` of the `r nrow(rel)` models pass the residual checks.
+7.  The first comparisons of techniques inside Part 1 (chi-square against Fisher, Student against Welch and ANOVA, Spearman against the mixed model) lead to the same decisions. The systematic comparison of the four families of technique and the application of the AFB model to the EFB data are the work of Part 2, which is in progress.
+
+### 8.2 Next steps {#sec-next}
+
+| Order | Task | Who | What is needed |
+|------------------|------------------|------------------|------------------|
+| 1 | Complete the comparison of the basic parametric, basic non-parametric and EFB-article advanced analyses for the questions of parts A and B (*Varroa*, EFB over time, patties, symptoms and ddPCR); start the main comparison table | Thao (A), Hari (B) | Results of Part 1 and the tests of the Part 2 table |
+| 2 | Get the Bayesian software and the authors' script of the AFB article working (`rethinking` package and Stan) | Naima | Installation test on each computer; if `rethinking` cannot be installed, test the same model with `brms` or `rstan` |
+| 3 | Decide the correspondence between the AFB and the EFB variables (@tbl-mapping) and run the AFB model for bacterial load and symptoms, in both directions | Naima | Answer of the teacher on the open questions below; ddPCR zeros |
+| 4 | Run the AFB model for adult bees and brood on the population sheet (TP1 and TP2) | Mansi | Sheet `Population data TP1-TP2` (already in the data folder); software of task 2 |
+| 5 | Check the unreproduced four-yard Fisher p-value (Table S3) and the two method details of the ddPCR models against the supplementary tables of the EFB article | Naima (Fisher), Hari (ddPCR) | Supplementary tables S1–S5 of the article |
+| 6 | Write the rule to compare p-values with credible intervals and the final comparison table of the four families; update the discussion and the conclusions | Thao, Mansi, with all | Results of tasks 1, 3 and 4 |
+| 7 | Complete the project folder (`.Rproj`, `readme.md`, `data` folder), render the document on a clean computer and submit it (zip or public GitHub link) | One member | Names of all members; final check of the file list |
+
+: Next steps (Part 2 and delivery).
