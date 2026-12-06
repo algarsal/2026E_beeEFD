@@ -124,9 +124,70 @@ AB2.inten <- filter(AB2, EFB.incidence == 1)
 t.test(EFB.score ~ PP, data = AB2.inten, var.equal = TRUE)
 #Comment: the difference is not significant (p-value = 0.6805).
 
-#Conclusion: with the Student t test and test individually (as in the article), he difference is not significant , so the patties did not make sick colonies less sick.
+#Conclusion: with the Student t test and test individually (as in the article), the difference is not significant , so the patties did not make sick colonies less sick.
 
-  
+#----------------------------------------------------------------------
+# PLOTS
+
+# PLOTS
+# Order of yards on the x-axis (names must match the data exactly)
+site.order <- c("nonBB AB-1", "BB AB-1", "BC-1", "BC-2", "BC-3", "AB-2")
+cols <- c("N" = "#A7C7E7", "Y" = "#F7A8C4")   # light yellow = no patty, orange = patty
+
+## Plot 1: grouped bar chart - % of colonies sick, per yard and PP group (for Q1)
+inc_plot <- tp3 %>%
+  group_by(Site.ID, PP) %>%
+  summarise(EFB.percent = 100 * mean(EFB.incidence), .groups = "drop") %>%
+  mutate(Site.ID = factor(Site.ID, levels = site.order))
+
+ggplot(inc_plot, aes(x = Site.ID, y = EFB.percent, fill = PP)) +
+  geom_col(position = position_dodge(), color = "black") +
+  scale_fill_manual(values = cols) +
+  labs(x = "Yard", y = "EFB incidence (%)") +
+  theme_classic(base_size = 8)
+
+## Plot 2: grouped bar chart + error bars - mean EFB score of sick colonies (for Q2)
+score_plot <- sick %>%
+  group_by(Site.ID, PP) %>%
+  summarise(Average.score = mean(EFB.score),
+            sd = sd(EFB.score),
+            N  = n(), .groups = "drop") %>%
+  mutate(Site.ID = factor(Site.ID, levels = site.order))
+
+ggplot(score_plot, aes(x = Site.ID, y = Average.score, fill = PP)) +
+  geom_col(position = position_dodge(), color = "black") +
+  geom_errorbar(aes(ymin = Average.score, ymax = Average.score + sd),
+                width = 0.2, position = position_dodge(width = 0.9)) +
+  scale_fill_manual(values = cols) +
+  labs(x = "Yard", y = "EFB intensity") +
+  theme_classic(base_size = 8)
+
+## Plot 3: scatter + logistic curve - does eating more patty lower the chance of EFB?
+# Only patty colonies have consumption data (Consumption.Total, measured at TP3)
+con <- tp3 %>%
+  filter(PP == "Y", !is.na(Consumption.Total)) %>%
+  mutate(Site.ID = factor(Site.ID, levels = site.order))
+
+ggplot(con, aes(x = Consumption.Total, y = EFB.incidence, color = Site.ID)) +
+  geom_point(size = 1, alpha = 0.5) +
+  geom_smooth(method = "glm", method.args = list(family = "binomial"),
+              se = FALSE, linewidth = 1) +
+  scale_color_brewer(palette = "Dark2") +
+  labs(x = "Total patty consumed (%)", y = "EFB incidence (1 = symptomatic)",
+       color = "Yard") +
+  theme_classic(base_size = 9)
+
+## Plot 4: scatter + straight line - do sick colonies that ate more patty have lower scores?
+con.sick <- filter(con, EFB.incidence == 1)
+
+ggplot(con.sick, aes(x = Consumption.Total, y = EFB.score, color = Site.ID)) +
+  geom_point(size = 1, alpha = 0.5) +
+  geom_smooth(method = "lm", se = FALSE, linewidth = 1) +
+  scale_color_brewer(palette = "Dark2") +
+  labs(x = "Total patty consumed (%)", y = "EFB intensity (average frame score)",
+       color = "Yard") +
+  theme_classic(base_size = 9)
+
   
 
 
