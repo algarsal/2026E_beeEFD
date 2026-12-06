@@ -95,11 +95,37 @@ sick %>% #this line is used to have an overall summary of the data
   group_by(PP) %>%
   summarise(n = n(), mean = mean(EFB.score), sd = sd(EFB.score))
 
-t.test(EFB.score ~ PP, data = sick)
+#t-test for all yards together (1 test)
+
+t.test(EFB.score ~ PP, data = sick) #default, welch t-test 
 
 #Conclusion: Sick colonies with patties had a slightly higher average EFB score (0.76) than sick colonies without patties (0.60). The difference is not significant (p-value = 0.2002), so the patties did not make sick colonies less sick.
 
- 
+## Q2 per yard: were the sick ones less sick? (Student t-test)
+WF.inten <- filter(WF, EFB.incidence == 1)
+t.test(EFB.score ~ PP, data = WF.inten, var.equal = TRUE)
+#Comment: nonBB AB-1 yard: among its sick colonies, the ones with patties had a higher average EFB score (0.47) than those without (0.24), but the difference is not significant.
+
+BB.inten <- filter(BB, EFB.incidence == 1)
+t.test(EFB.score ~ PP, data = BB.inten, var.equal = TRUE)
+#Comment: BB AB-1 yard (blueberry):  the sick colonies with patties had a lower average EFB score (0.74) than those without (0.98). It's the only yard where patties lean towards less severe disease, but the difference is not significant (p-value = 0.1231).
+
+# BC-1: too few sick colonies (1 vs 2), no test needed 
+
+BC2.inten <- filter(BC2, EFB.incidence == 1)
+t.test(EFB.score ~ PP, data = BC2.inten, var.equal = TRUE)
+#Comment: the difference is not significant (p-value = 0.4715).
+
+BC3.inten <- filter(BC3, EFB.incidence == 1)
+t.test(EFB.score ~ PP, data = BC3.inten, var.equal = TRUE)
+#Comment: the difference is not significant (p-value = 0.252).
+
+AB2.inten <- filter(AB2, EFB.incidence == 1)
+t.test(EFB.score ~ PP, data = AB2.inten, var.equal = TRUE)
+#Comment: the difference is not significant (p-value = 0.6805).
+
+#Conclusion: with the Student t test and test individually (as in the article), he difference is not significant , so the patties did not make sick colonies less sick.
+
   
   
 
